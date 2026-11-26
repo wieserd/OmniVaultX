@@ -1,0 +1,44 @@
+# Swift Package Manager & Xcode build outputs
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+xcuserdata/
+Package.resolved
+
+# Packaged macOS app bundles & distribution archives
+OmniVaultX.app/
+*.app/
+*.dmg
+*.zip
+
+# macOS Finder & filesystem metadata
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Icon
+.Spotlight-V100
+.Trashes
+
+# Local SQLite databases & journals
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Editor & IDE configuration
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs, caches & temporary files
+*.log
+tmp/
+.tmp/
+scratch/

@@ -1,0 +1,617 @@
+{
+  "format": "omnivault.story-template",
+  "schemaVersion": "1.0.0",
+  "template": {
+    "id": "industrial-fetish-bureaucratic-comedy",
+    "name": "Industrial Fetish Bureaucratic Comedy (200 Pages)",
+    "description": "A 10-chapter industrial bureaucratic satire built around absurd administrative procedures, fetish-industrial imagery, escalating technical failures, recurring gags and visual dramaturgy. Designed for 200 pages, proportionally adaptable to 150 pages.",
+    "category": "dramaturgy",
+    "language": "en",
+    "author": "OmniVault Community",
+    "tags": [
+      "industrial",
+      "bureaucratic-comedy",
+      "fetish",
+      "manga",
+      "black-comedy",
+      "satire",
+      "visual-storytelling",
+      "chapter-structure"
+    ],
+    "recommendedPageCount": 200,
+    "supportedPageCounts": [
+      150,
+      200
+    ]
+  },
+  "layout": {
+    "allocationMode": "percentage",
+    "minimumPages": 150,
+    "maximumPages": 200,
+    "allowUnassignedPages": true,
+    "autoCreatePages": false,
+    "scalingMode": "proportional"
+  },
+  "sections": [
+    {
+      "id": "chapter-1-intake",
+      "name": "Chapter 1: Intake and Registration",
+      "order": 1,
+      "color": "#789BC8",
+      "purpose": "Introduce the protagonist to the factory's absurd administrative machinery. Establish the institutional tone, procedural humor and the premise that bureaucracy precedes reality.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 1,
+        "endPage": 20,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "factory-reception",
+          "name": "The Reception Desk Has Its Own Reception",
+          "description": "Pages 1-4: The protagonist enters an enormous factory reception area, only to discover that the reception desk itself requires registration at another reception desk.",
+          "required": true
+        },
+        {
+          "id": "production-characteristic",
+          "name": "The Missing Category",
+          "description": "Pages 5-8: A form requests the protagonist's primary production characteristic. None of the available categories applies.",
+          "required": true
+        },
+        {
+          "id": "identity-verification",
+          "name": "Triple Identity Verification",
+          "description": "Pages 9-12: Three officials independently verify the same identity using three different forms. Each insists their verification is indispensable.",
+          "required": true
+        },
+        {
+          "id": "wardrobe-certificate",
+          "name": "Wardrobe Approval",
+          "description": "Pages 13-16: The protagonist's assigned wardrobe requires a suitability certificate from the suit department before it can be issued.",
+          "required": true
+        },
+        {
+          "id": "assigned-number",
+          "name": "The Number Precedes the Person",
+          "description": "Pages 17-20: The protagonist receives an identification number. The system records attendance before the registration process is actually completed.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Are you here voluntarily? — The field has already been pre-filled."
+      ]
+    },
+    {
+      "id": "chapter-2-suit-department",
+      "name": "Chapter 2: Latex and Suit Department",
+      "order": 2,
+      "color": "#8FBF9F",
+      "purpose": "Introduce specialized production procedures, visual spectacle and increasingly absurd quality standards.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 21,
+        "endPage": 40,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "latex-catalog",
+          "name": "Four Hundred Types of Latex",
+          "description": "Pages 21-24: The department offers four hundred latex variants, but none is simply labeled black.",
+          "required": true
+        },
+        {
+          "id": "automated-dressing",
+          "name": "The Automated Dressing Apparatus",
+          "description": "Pages 25-28: An automated dressing apparatus cannot proceed without the wearer's signature, which the apparatus itself is supposed to obtain.",
+          "required": true
+        },
+        {
+          "id": "pressure-chamber",
+          "name": "The Pressure Chamber",
+          "description": "Pages 29-32: The pressure chamber reports that the pressure is correct, although the definition of correct remains unresolved.",
+          "required": true
+        },
+        {
+          "id": "reflection-verification",
+          "name": "Reflection Verification",
+          "description": "Pages 33-36: The protagonist must confirm that the reflection matches the original. The reflection is subjected to the same administrative scrutiny.",
+          "required": true
+        },
+        {
+          "id": "successful-retest",
+          "name": "A Test Too Successful to Pass",
+          "description": "Pages 37-40: The test must be repeated because the initial result was considered suspiciously successful.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "The suit fits perfectly. — Then we still need the certificate of imperfection."
+      ]
+    },
+    {
+      "id": "chapter-3-milk-production",
+      "name": "Chapter 3: Milk Production Department",
+      "order": 3,
+      "color": "#D9B66F",
+      "purpose": "Expand the factory's industrial world through absurd logistics, operational bureaucracy and increasingly questionable statistical measurements.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 41,
+        "endPage": 60,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "liquid-logistics",
+          "name": "Holistic Liquid Logistics",
+          "description": "Pages 41-44: The production hall is introduced as a holistic liquid-logistics system, complete with terminology that obscures its actual purpose.",
+          "required": true
+        },
+        {
+          "id": "warning-sign-procedure",
+          "name": "Warning Signs and Countersignatures",
+          "description": "Pages 45-48: The process cannot begin until every warning sign has been read and countersigned.",
+          "required": true
+        },
+        {
+          "id": "statistical-anomaly",
+          "name": "Statistically Suspicious Output",
+          "description": "Pages 49-52: The recorded production value is statistically suspicious. The department responds by requesting additional statistical documentation.",
+          "required": true
+        },
+        {
+          "id": "registered-tank",
+          "name": "The Unchangeable Tank Label",
+          "description": "Pages 53-56: A tank has been incorrectly labeled. The label cannot be changed because the tank is already registered.",
+          "required": true
+        },
+        {
+          "id": "maintenance-standstill",
+          "name": "Maintenance and the Productive Standstill",
+          "description": "Pages 57-60: Maintenance explains that the machine works perfectly as long as nobody attempts to use it.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Why is the system idle? — It is currently processing the idle state."
+      ]
+    },
+    {
+      "id": "chapter-4-egg-laboratory",
+      "name": "Chapter 4: Egg Laboratory",
+      "order": 4,
+      "color": "#D98970",
+      "purpose": "Introduce scientific classification absurdities, laboratory bureaucracy and escalating conflict between physical reality and administrative categories.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 61,
+        "endPage": 80,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "incubator-personnel",
+          "name": "Incubator Personnel",
+          "description": "Pages 61-64: Incubators have personnel numbers, assigned schedules and official holiday arrangements.",
+          "required": true
+        },
+        {
+          "id": "egg-classification",
+          "name": "Seventeen Egg Size Categories",
+          "description": "Pages 65-68: The laboratory classifies eggs into seventeen size categories, plus an administratively indeterminable category.",
+          "required": true
+        },
+        {
+          "id": "impossible-specimen",
+          "name": "The Impossible Specimen",
+          "description": "Pages 69-72: An impossible specimen arrives. The staff debate which form should be used to report the impossibility.",
+          "required": true
+        },
+        {
+          "id": "completion-fanfare",
+          "name": "The Completion Orchestra",
+          "description": "Pages 73-76: Every completed cycle triggers a fanfare. The orchestra occupies more space than the laboratory itself.",
+          "required": true
+        },
+        {
+          "id": "report-rejection",
+          "name": "The Report That Cannot Be Filed",
+          "description": "Pages 77-80: The report is rejected because its results do not fit the available table structure.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "The egg is larger than the incubator. — Then it is a spatial-planning problem, not a biological one."
+      ]
+    },
+    {
+      "id": "chapter-5-machine-department",
+      "name": "Chapter 5: Machine Department",
+      "order": 5,
+      "color": "#C69AD8",
+      "purpose": "Shift the focus toward mechanical absurdity, circular logic, dysfunctional automation and institutional reinterpretation of errors.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 81,
+        "endPage": 100,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "purpose-unknown",
+          "name": "Machines with Unknown Purpose",
+          "description": "Pages 81-85: The protagonist receives instructions for machines whose purpose is known only to the manual.",
+          "required": true
+        },
+        {
+          "id": "reaction-simulator",
+          "name": "The Reaction Simulator",
+          "description": "Pages 86-90: A simulator requires a natural reaction to a prescribed artificial situation.",
+          "required": true
+        },
+        {
+          "id": "forbidden-button",
+          "name": "The Unapproved Emergency",
+          "description": "Pages 91-95: A red button is forbidden because the emergency for which it was designed has not yet been approved.",
+          "required": true
+        },
+        {
+          "id": "calibration-loop",
+          "name": "The Calibration Loop",
+          "description": "Pages 96-100: A calibration error creates a repetitive loop. The system records it as one hundred percent process continuity.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Is this a malfunction? — Only if we fail to document it as a feature."
+      ]
+    },
+    {
+      "id": "chapter-6-tentacle-department",
+      "name": "Chapter 6: Tentacle Department",
+      "order": 6,
+      "color": "#E5A568",
+      "purpose": "Escalate technological absurdity through autonomous interfaces, self-monitoring systems, disputed ownership and jurisdictional conflict.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 101,
+        "endPage": 120,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "interface-password",
+          "name": "The Interface Generates Its Own Password",
+          "description": "Pages 101-104: The interface requires a password that is generated by the interface itself.",
+          "required": true
+        },
+        {
+          "id": "sensor-monitoring",
+          "name": "Sensors Monitoring Sensors",
+          "description": "Pages 105-108: Sensor tentacles record every movement, including movements made by other sensors.",
+          "required": true
+        },
+        {
+          "id": "cable-overtime",
+          "name": "Cables Apply for Overtime",
+          "description": "Pages 109-112: Cables sort themselves and submit overtime requests based on their own workload calculations.",
+          "required": true
+        },
+        {
+          "id": "independent-component",
+          "name": "Temporary Independence",
+          "description": "Pages 113-116: A component refuses cooperation and is classified as temporarily independent.",
+          "required": true
+        },
+        {
+          "id": "department-merger",
+          "name": "The Jurisdictional Merger",
+          "description": "Pages 117-120: Three departments merge. Each claims exclusive jurisdiction over the resulting system.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Who owns this tentacle? — That depends on who signed the last inventory."
+      ]
+    },
+    {
+      "id": "chapter-7-quality-control",
+      "name": "Chapter 7: Quality Control",
+      "order": 7,
+      "color": "#C66F75",
+      "purpose": "Expose the factory's recursive evaluation systems, meaningless rankings, misplaced identifiers and self-referential bureaucratic failure.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 121,
+        "endPage": 140,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "inspection-inspection",
+          "name": "Inspection of the Inspection Station",
+          "description": "Pages 121-124: Quality control begins by inspecting the inspection station itself.",
+          "required": true
+        },
+        {
+          "id": "changing-ranking",
+          "name": "The Unreadable Ranking",
+          "description": "Pages 125-128: The ranking changes faster than the inspectors can read or record it.",
+          "required": true
+        },
+        {
+          "id": "wrong-barcode",
+          "name": "The Barcode Belongs to the Chair",
+          "description": "Pages 129-132: The protagonist's barcode is discovered to belong to an office chair.",
+          "required": true
+        },
+        {
+          "id": "self-inspection",
+          "name": "Inspectors Inspect Their Own Reports",
+          "description": "Pages 133-136: Inspectors discover formal defects in their own inspection reports.",
+          "required": true
+        },
+        {
+          "id": "productivity-award",
+          "name": "The Productivity Prize",
+          "description": "Pages 137-140: A productivity prize is awarded for a process that the recipients never participated in.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Who is number one? — That is confidential. — I am number one. — Then you are even less allowed to know."
+      ]
+    },
+    {
+      "id": "chapter-8-advanced-production",
+      "name": "Chapter 8: Advanced Production",
+      "order": 8,
+      "color": "#7FA9B9",
+      "purpose": "Introduce increasingly complex systems, incompatible machinery, inverted production logic and demonstrations disconnected from management.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 141,
+        "endPage": 160,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "apparatus-combination",
+          "name": "Unverified Apparatus Combination",
+          "description": "Pages 141-145: Apparatuses are combined without checking whether they are compatible.",
+          "required": true
+        },
+        {
+          "id": "reverse-production",
+          "name": "Perfect Production in Reverse",
+          "description": "Pages 146-150: Production is flawless but proceeds backwards.",
+          "required": true
+        },
+        {
+          "id": "future-approval",
+          "name": "Approval from the Future",
+          "description": "Pages 151-155: An experimental module requires approval from a future department that does not yet exist.",
+          "required": true
+        },
+        {
+          "id": "empty-demonstration",
+          "name": "The Demonstration in the Wrong Building",
+          "description": "Pages 156-160: The demonstration works perfectly, but management is located in the wrong building.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "The demonstration was a complete success. — Nobody was there. — Then nobody complained."
+      ]
+    },
+    {
+      "id": "chapter-9-system-collapse",
+      "name": "Chapter 9: System Collapse",
+      "order": 9,
+      "color": "#D98970",
+      "purpose": "Bring the factory's administrative and mechanical contradictions to a systemic crisis, culminating in a restart that resets the protagonist's progress.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 161,
+        "endPage": 180,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "nonexistent-button",
+          "name": "The Nonexistent Button",
+          "description": "Pages 161-164: The protagonist accidentally presses a button that officially does not exist.",
+          "required": true
+        },
+        {
+          "id": "administrative-duplication",
+          "name": "The Administration Replicates",
+          "description": "Pages 165-168: The system generates self-copies of the administration, each demanding reports from the others.",
+          "required": true
+        },
+        {
+          "id": "conveyor-loop",
+          "name": "The Conveyor Returns to Its Beginning",
+          "description": "Pages 169-172: The conveyor system returns its products to the beginning of the process.",
+          "required": true
+        },
+        {
+          "id": "postponed-crisis-meeting",
+          "name": "The Crisis Meeting Is Postponed",
+          "description": "Pages 173-176: The crisis meeting is postponed because its minutes have not yet been approved.",
+          "required": true
+        },
+        {
+          "id": "restart-intake",
+          "name": "Restart into Intake Mode",
+          "description": "Pages 177-180: The restart succeeds. The factory returns to intake mode and begins registering everyone again.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "We have lost control. — Who approved that?"
+      ]
+    },
+    {
+      "id": "chapter-10-final-audit",
+      "name": "Chapter 10: Final Audit",
+      "order": 10,
+      "color": "#8FBF9F",
+      "purpose": "Provide a bureaucratically inconclusive ending. Resolve the apparent journey while preserving the factory's circular logic and introducing a final narrative loop.",
+      "allocation": {
+        "percentage": 10,
+        "startPage": 181,
+        "endPage": 200,
+        "minPages": 15,
+        "maxPages": 20
+      },
+      "beats": [
+        {
+          "id": "completion-audit",
+          "name": "The Completion Audit",
+          "description": "Pages 181-190: The completion audit confirms that every station has been cleared, except the final audit itself.",
+          "required": true
+        },
+        {
+          "id": "exit-authorization",
+          "name": "The Exit Authorization Desk",
+          "description": "Pages 191-200: The protagonist exits the factory but encounters a desk requiring the return of the exit authorization. The final page reveals that a new file has already been created.",
+          "required": true
+        }
+      ],
+      "dialogueIdeas": [
+        "Am I free now? — The system does not recognize that status. — Then enter it. — We require authorization for that."
+      ]
+    }
+  ],
+  "pageTypes": {
+    "description": "Flexible visual page allocation guidelines for each 20-page chapter. These are distribution targets rather than fixed page assignments.",
+    "perChapter": {
+      "largeMachineryOrFetishVisual": {
+        "minPages": 5,
+        "maxPages": 7,
+        "description": "Large-scale machinery, industrial spectacle, fetish-related visual emphasis and establishing compositions."
+      },
+      "dialogueAndBureaucracy": {
+        "minPages": 4,
+        "maxPages": 5,
+        "description": "Dialogue-heavy scenes, administrative interactions, forms, approvals and absurd institutional logic."
+      },
+      "detailImagesAndShortBalloons": {
+        "minPages": 3,
+        "maxPages": 4,
+        "description": "Close-ups, machinery details, signage, small visual observations and short dialogue."
+      },
+      "escalationOrTechnicalError": {
+        "minPages": 2,
+        "maxPages": 3,
+        "description": "System failures, procedural complications, escalating contradictions and technical absurdity."
+      },
+      "transitionOrSilentEnding": {
+        "minPages": 1,
+        "maxPages": 2,
+        "description": "Transitions, silent panels, visual punchlines and chapter-ending gags."
+      }
+    }
+  },
+  "runningGags": [
+    {
+      "id": "form-27b",
+      "name": "Form 27-B",
+      "description": "Every situation has a form, except the current situation. The missing form is always the one that prevents progress.",
+      "frequency": "recurring"
+    },
+    {
+      "id": "the-metric",
+      "name": "The Metric",
+      "description": "Every performance is measured. Nobody knows what the metric actually means, including the people responsible for it.",
+      "frequency": "recurring"
+    },
+    {
+      "id": "red-button",
+      "name": "The Red Button",
+      "description": "The red button is always forbidden, its label is unclear and a new authorization is required whenever an emergency occurs.",
+      "frequency": "recurring"
+    },
+    {
+      "id": "jurisdiction",
+      "name": "Jurisdiction",
+      "description": "A department is responsible for everything until something goes wrong. At that point, jurisdiction becomes impossible to establish.",
+      "frequency": "recurring"
+    },
+    {
+      "id": "file-number-protagonist",
+      "name": "The Protagonist as File Number",
+      "description": "The machines know the protagonist's measurements, identifiers and statistics. Nobody knows or remembers the protagonist's actual name.",
+      "frequency": "recurring"
+    }
+  ],
+  "productionGuidelines": {
+    "administrativeVisualsPerChapter": {
+      "min": 5,
+      "max": 8,
+      "description": "Include five to eight targeted administrative visual elements per chapter, such as counters, forms, rankings, control rooms, meeting spaces, signage or procedural diagrams."
+    },
+    "visualVariety": {
+      "enabled": true,
+      "description": "Avoid visual monotony by alternating large machinery shots, bureaucratic interaction, close-ups, technical details, character reactions, silent panels and environmental compositions."
+    },
+    "chapterEnding": {
+      "enabled": true,
+      "description": "Each chapter should end with a visual gag, procedural contradiction, small escalation or transition that encourages continuation."
+    },
+    "dialogue": {
+      "enabled": true,
+      "description": "Dialogue should reinforce bureaucratic absurdity, dry humor, technical jargon and the contrast between institutional language and physical reality."
+    }
+  },
+  "audits": {
+    "chapterCoverage": {
+      "enabled": true,
+      "description": "Check whether each chapter contains its intended narrative beats and whether important beats are missing."
+    },
+    "runningGagDistribution": {
+      "enabled": true,
+      "description": "Track the frequency, spacing and variation of recurring gags across chapters."
+    },
+    "visualDialogueBalance": {
+      "enabled": true,
+      "description": "Identify chapters with excessive dialogue density or insufficient visual storytelling."
+    },
+    "visualMonotony": {
+      "enabled": true,
+      "description": "Detect repeated compositions, excessive machinery imagery, insufficient administrative imagery and repetitive scene presentation."
+    },
+    "chapterFunction": {
+      "enabled": true,
+      "description": "Evaluate whether each chapter introduces, escalates, varies or resolves its intended narrative function."
+    },
+    "narrativeEscalation": {
+      "enabled": true,
+      "description": "Track the escalation of procedural absurdity, technical dysfunction and institutional contradictions across the story."
+    },
+    "characterExposure": {
+      "enabled": true,
+      "description": "Track protagonist and cast exposure to identify character saturation, visual imbalance and opportunities for variation."
+    },
+    "pageCountAdaptation": {
+      "enabled": true,
+      "supportedPageCounts": [
+        150,
+        200
+      ],
+      "scalingMode": "proportional",
+      "description": "Adapt the chapter page ranges proportionally between 150 and 200 pages while preserving chapter order, narrative beats and running-gag distribution."
+    }
+  }
+}

@@ -62,11 +62,7 @@ public struct DatabaseBackupInventory: Sendable {
 
 public enum DatabaseBackupEngine {
     public static func formattedTimestamp(for date: Date = Date()) -> String {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.timeZone = TimeZone.current
-        fmt.dateFormat = "yyyyMMdd_HHmmss_SSS"
-        return fmt.string(from: date)
+        OmniFormatters.backupTimestamp(date)
     }
 
     public static func uniqueFileURL(in directory: URL, preferredFilename: String) -> URL {

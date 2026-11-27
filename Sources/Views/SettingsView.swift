@@ -280,13 +280,10 @@ public struct SettingsView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(OmniTheme.textPrimary)
 
-                            Picker("", selection: $vaultStore.importAction) {
-                                ForEach(TriageImportAction.allCases, id: \.self) { action in
-                                    Text(action.label).tag(action)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                            OmniSegmentedPicker(
+                                selection: $vaultStore.importAction,
+                                options: TriageImportAction.allCases.map { ($0, $0.label) }
+                            )
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -294,14 +291,26 @@ public struct SettingsView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(OmniTheme.textPrimary)
 
-                            Picker("", selection: $vaultStore.rejectAction) {
-                                ForEach(TriageRejectAction.allCases, id: \.self) { action in
-                                    Text(action.label).tag(action)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                            OmniSegmentedPicker(
+                                selection: $vaultStore.rejectAction,
+                                options: TriageRejectAction.allCases.map { ($0, $0.label) }
+                            )
                         }
+
+                        Divider().overlay(OmniTheme.borderSubtle)
+
+                        Toggle(isOn: $vaultStore.includeSubfoldersOnImport) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Include Subfolders on Folder Import")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(OmniTheme.textPrimary)
+                                Text("When enabled, choosing or dropping a folder recursively imports PNG/JPG/WebP images from all nested subfolders (skipping hidden files).")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .tint(OmniTheme.highlight)
                     }
                 }
 
@@ -851,10 +860,7 @@ public struct SettingsView: View {
 
     private func formattedBackupDate(_ date: Date?) -> String {
         guard let date else { return "Never" }
-        let fmt = DateFormatter()
-        fmt.dateStyle = .short
-        fmt.timeStyle = .short
-        return fmt.string(from: date)
+        return OmniFormatters.mediumDateTime(date)
     }
 
     // MARK: - Graphic Design Software Card

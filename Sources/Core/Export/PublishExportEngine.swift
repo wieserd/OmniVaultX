@@ -217,7 +217,8 @@ public struct PublishExportEngine: Sendable {
         chapters: [StoryChapter],
         beats: [StoryBeat],
         placements: [StoryPlacement],
-        assetsById: [String: VaultAsset]
+        assetsById: [String: VaultAsset],
+        checkAssetFilesOnDisk: Bool = true
     ) -> [StoryPageEntry] {
         let fm = FileManager.default
         let sortedChapters = chapters.sorted { $0.sortOrder < $1.sortOrder }
@@ -243,7 +244,7 @@ public struct PublishExportEngine: Sendable {
                             beat: beat,
                             placement: placement,
                             asset: asset,
-                            isFilePresent: fm.fileExists(atPath: asset.filePath)
+                            isFilePresent: checkAssetFilesOnDisk ? fm.fileExists(atPath: asset.filePath) : true
                         )
                     )
                 }
@@ -257,7 +258,8 @@ public struct PublishExportEngine: Sendable {
         chapters: [StoryChapter],
         beats: [StoryBeat],
         placements: [StoryPlacement],
-        assetsById: [String: VaultAsset]
+        assetsById: [String: VaultAsset],
+        checkAssetFilesOnDisk: Bool = true
     ) -> PreFlightReport {
         let fm = FileManager.default
         let sortedChapters = chapters.sorted { $0.sortOrder < $1.sortOrder }
@@ -265,7 +267,8 @@ public struct PublishExportEngine: Sendable {
             chapters: sortedChapters,
             beats: beats,
             placements: placements,
-            assetsById: assetsById
+            assetsById: assetsById,
+            checkAssetFilesOnDisk: checkAssetFilesOnDisk
         )
         let entriesByChapter = Dictionary(grouping: ordered, by: \.chapter.id)
 

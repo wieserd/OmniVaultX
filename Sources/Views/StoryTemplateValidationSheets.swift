@@ -237,13 +237,11 @@ public struct StoryTemplateBlockedSheet: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(OmniTheme.textSecondary)
 
-                Picker("", selection: $newTagCategoryId) {
-                    ForEach(assignableCategories) { cat in
-                        Text(cat.displayName).tag(cat.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 190)
+                OmniDropdownMenu(
+                    selection: $newTagCategoryId,
+                    options: assignableCategories.map { ($0.id, $0.displayName) }
+                )
+                .frame(width: 195)
 
                 Spacer()
 
@@ -420,19 +418,19 @@ public struct StoryTemplateDisambiguationSheet: View {
 
                                 Spacer()
 
-                                Picker("", selection: Binding(
-                                    get: { selectedBySlotKey[slotKey] ?? res.candidates.first?.id ?? "" },
-                                    set: { selectedBySlotKey[slotKey] = $0 }
-                                )) {
-                                    ForEach(res.candidates) { char in
+                                OmniDropdownMenu(
+                                    selection: Binding(
+                                        get: { selectedBySlotKey[slotKey] ?? res.candidates.first?.id ?? "" },
+                                        set: { selectedBySlotKey[slotKey] = $0 }
+                                    ),
+                                    options: res.candidates.map { char in
                                         let speciesSuffix = char.species.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                             ? ""
                                             : " (\(char.species))"
-                                        Text("\(char.name)\(speciesSuffix)").tag(char.id)
+                                        return (char.id, "\(char.name)\(speciesSuffix)")
                                     }
-                                }
-                                .labelsHidden()
-                                .frame(width: 220)
+                                )
+                                .frame(width: 225)
                             }
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 9).fill(OmniTheme.bgCard.opacity(0.6)))

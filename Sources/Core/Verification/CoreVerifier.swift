@@ -2353,18 +2353,29 @@ public struct CoreVerifier {
             totalMissingHits: 0
         )
 
-        // 0% contingency: 100/5 (20d) + 0 + 200/15 (13.3333d) + 3d + 5d = 41.3333d vs 42 Mon-Fri workdays
-        let settingsTight = PublishPlannerSettings(
-            missingArtPagesPerDay: 5.0,
+        // 0% contingency against Date Chain: publishDate (Jan 25) - 5 cal days = uploadDate (Jan 20) - 1 cal day = finishDate (Jan 19) -> 39 Mon-Fri workdays
+        // 100 missing / 3.6/d (27.78d) + 200 bubbles / 20/d (10.0d) = 37.78d vs 39 workdays -> buffer +1.22d (< 5d -> .tight)
+        var settingsTight = PublishPlannerSettings(
+            settingsVersion: 2,
+            missingArtPagesPerDay: 3.6,
             unfinishedArtPagesPerDay: 12.0,
-            speechBubblesPagesPerDay: 15.0,
-            coverAndProofreadingDays: 3.0,
-            printUploadBufferDays: 5.0,
+            speechBubblesPagesPerDay: 20.0,
+            uploadLeadCalendarDays: 5,
+            finishBeforeUploadCalendarDays: 1,
+            coverAndProofreadingDays: 0.0,
+            printUploadBufferDays: 0.0,
             workingWeekdays: [2, 3, 4, 5, 6],
             contingencyPercent: 0.0,
             onTrackBufferDays: 5.0,
             defaultPrintUnit: .millimeters
         )
+        let defaultPlannerSettings = PublishPlannerSettings.default
+        guard defaultPlannerSettings.speechBubblesPagesPerDay == 20.0,
+              defaultPlannerSettings.uploadLeadCalendarDays == 5,
+              defaultPlannerSettings.finishBeforeUploadCalendarDays == 1 else {
+            throw VerificationError.failed("PublishPlannerSettings default 20p/d / 5d+1d date chain mismatch")
+        }
+
         let plannerReportTight = PublishPlannerEngine.buildReport(
             plan: fetchedPlan,
             settings: settingsTight,
@@ -2374,7 +2385,9 @@ public struct CoreVerifier {
             now: anchorDate,
             calendar: utcCal
         )
-        let expectedRaw = 20.0 + (200.0 / 15.0) + 3.0 + 5.0
+        let expectedRaw = (100.0 / 3.6) + (200.0 / 20.0)
+        let expectedUpload = utcCal.date(byAdding: .day, value: -5, to: deadline60d)!
+        let expectedFinish = utcCal.date(byAdding: .day, value: -1, to: expectedUpload)!
         guard plannerReportTight.effectiveTargetPages == 200,
               plannerReportTight.placedPages == 100,
               plannerReportTight.readyArtPages == 100,
@@ -2382,14 +2395,20 @@ public struct CoreVerifier {
               plannerReportTight.unplacedReadyVaultHintCount == 15,
               plannerReportTight.remainingLetteringPages == 200,
               plannerReportTight.calendarDaysLeft == 60,
-              plannerReportTight.availableWorkdays == 42,
+              plannerReportTight.calendarDaysUntilFinish == 54,
+              plannerReportTight.workdaysUntilFinish == 39,
+              plannerReportTight.availableWorkdays == 39,
+              plannerReportTight.uploadDate.map({ utcCal.isDate($0, inSameDayAs: expectedUpload) }) == true,
+              plannerReportTight.finishDate.map({ utcCal.isDate($0, inSameDayAs: expectedFinish) }) == true,
               abs(plannerReportTight.totalWorkdaysNeeded - expectedRaw) < 0.02,
+              plannerReportTight.totalProgressPercent == 25,
               plannerReportTight.status == .tight,
+              !plannerReportTight.ganttTracks.isEmpty,
               plannerReportTight.projectedFinishDate < deadline60d else {
-            throw VerificationError.failed("Planner 60d/200p forecast mismatch: status=\(plannerReportTight.status), needed=\(plannerReportTight.totalWorkdaysNeeded), avail=\(plannerReportTight.availableWorkdays ?? -1)")
+            throw VerificationError.failed("Planner 60d/DateChain/200p forecast mismatch: status=\(plannerReportTight.status), needed=\(plannerReportTight.totalWorkdaysNeeded), avail=\(plannerReportTight.workdaysUntilFinish ?? -1), calFinish=\(plannerReportTight.calendarDaysUntilFinish ?? -1)")
         }
 
-        // 10% contingency pushes workload to ~45.47d > 42d -> behind schedule with shift recommendation
+        // 10% contingency pushes workload to ~41.56d > 39d -> behind schedule with shift recommendation
         var settingsBehind = settingsTight
         settingsBehind.contingencyPercent = 10.0
         let plannerReportBehind = PublishPlannerEngine.buildReport(
@@ -2407,7 +2426,120 @@ public struct CoreVerifier {
             throw VerificationError.failed("Planner behind classification failed")
         }
 
+        // Production activity log SQLite persistence + Today SOLL/IST stability
+        let todayKey = PublishPlannerEngine.dayKey(for: anchorDate, calendar: utcCal)
+        if let sampleAsset = p27Assets.first(where: \.isInStory) {
+            try repo.logProductionActivity(
+                projectId: p27Project.id,
+                type: .artReady,
+                delta: 2,
+                dayKey: todayKey,
+                assetId: sampleAsset.id,
+                timestamp: anchorDate.timeIntervalSince1970
+            )
+        }
+        try repo.logProductionActivity(
+            projectId: p27Project.id,
+            type: .speechBubbles,
+            delta: 3,
+            dayKey: todayKey,
+            chapterId: p27Ch1.id,
+            timestamp: anchorDate.timeIntervalSince1970
+        )
+        let loggedEntries = try repo.fetchProductionActivityLogs(projectId: p27Project.id, sinceDayKey: todayKey)
+        guard loggedEntries.count == 2 else {
+            throw VerificationError.failed("production_activity_log insert/fetch failed")
+        }
+        let reportWithLogs = PublishPlannerEngine.buildReport(
+            plan: fetchedPlan,
+            settings: settingsTight,
+            preFlight: p27PreFlight0,
+            storyQuotaReport: p27QuotaReport0,
+            assets: p27Assets,
+            activityLogs: loggedEntries,
+            now: anchorDate,
+            calendar: utcCal
+        )
+        // missingArt = 100, artIstToday = 2, artDaysBudget = 39 - 10 = 29 -> ceil(102 / 29) = 4 SOLL, 2 IST, 2 remaining
+        guard reportWithLogs.dailyWorkload.artIstToday == 2,
+              reportWithLogs.dailyWorkload.bubblesIstToday == 3,
+              reportWithLogs.dailyWorkload.artSollToday == 4,
+              reportWithLogs.dailyWorkload.artRemainingToday == 2,
+              reportWithLogs.dailyWorkload.recentSevenDays.last?.artReadyCount == 2 else {
+            throw VerificationError.failed("Daily workload SOLL/IST calculation mismatch")
+        }
+
+        // Dependency + Blocker test: 3 ready artworks available for bubbles, 120 remaining lettering, 12 workdays until finish
+        // bubblesSollToday = ceil(120 / 12) = 10 -> 3 doable, 7 blocked today + forced early start because art (50 missing @ 5/d = 10d) overflows 2d art window
+        let depBook = try repo.createProject(name: "Dep Blocker Book", volume: "Vol. 01")
+        let depCh = try repo.createChapter(projectId: depBook.id, title: "Ch 1", targetPages: 120)
+        guard let depBeat = try repo.fetchBeats(projectId: depBook.id).first(where: { $0.chapterId == depCh.id }) else {
+            throw VerificationError.failed("Dependency test beat missing")
+        }
+        for i in 0..<70 {
+            let aid = UUID().uuidString
+            let isReady = i < 3
+            let asset = VaultAsset(
+                id: aid,
+                shortId: String(aid.prefix(4)).lowercased(),
+                filename: "dep_\(i).png",
+                filePath: plannerDummyPageURL.path,
+                originalFilename: "dep_\(i).png",
+                originalSha256: "d_o_\(aid)",
+                currentSha256: "d_c_\(aid)",
+                pixelHash: "d_p_\(aid)",
+                dhash: UInt64(2000 + i),
+                width: 1600,
+                height: 2400,
+                fileSize: 1024,
+                fileExtension: "png",
+                projectId: depBook.id,
+                tags: isReady ? [readyTagName] : []
+            )
+            try repo.insertAsset(asset)
+            try repo.addPlacement(beatId: depBeat.id, assetId: aid)
+        }
+        // Finish Date = Dec 11, 2026 (Fri): [Nov 26..Dec 11] = 12 Mon-Fri workdays; Publish = Dec 11 + 6 cal days = Dec 17
+        var depPlan = ProjectPublishPlan.defaultPlan(for: depBook.id)
+        depPlan.plannedPublishDate = DateComponents(calendar: utcCal, timeZone: utcCal.timeZone, year: 2026, month: 12, day: 17).date!
+        var depSettings = defaultPlannerSettings
+        depSettings.missingArtPagesPerDay = 5.0
+        depSettings.unfinishedArtPagesPerDay = 12.0
+        depSettings.speechBubblesPagesPerDay = 20.0
+        let depAssets = try repo.fetchAssets(projectId: depBook.id)
+        let depPreFlight = PublishExportEngine.buildPreFlightReport(
+            chapters: try repo.fetchChapters(projectId: depBook.id),
+            beats: try repo.fetchBeats(projectId: depBook.id),
+            placements: try repo.fetchPlacements(projectId: depBook.id),
+            assetsById: Dictionary(uniqueKeysWithValues: depAssets.map { ($0.id, $0) })
+        )
+        let depQuota = StoryQuotaReport(
+            storyWideItems: [], chapterGroups: [], allItems: [], placedPageCount: 70,
+            totalQuotas: 0, metQuotas: 0, missingQuotas: 0,
+            totalRequiredHits: 0, totalFulfilledCappedHits: 0, totalMissingHits: 0
+        )
+        let depReport = PublishPlannerEngine.buildReport(
+            plan: depPlan,
+            settings: depSettings,
+            preFlight: depPreFlight,
+            storyQuotaReport: depQuota,
+            assets: depAssets,
+            now: anchorDate,
+            calendar: utcCal
+        )
+        guard depReport.workdaysUntilFinish == 12,
+              depReport.dailyWorkload.bubblesSollToday == 10,
+              depReport.dailyWorkload.readyArtAvailableForBubbles == 3,
+              depReport.dailyWorkload.bubblesDoableToday == 3,
+              depReport.dailyWorkload.bubblesBlockedToday == 7,
+              depReport.dailyWorkload.mustStartBubblesNow == true,
+              depReport.dailyWorkload.isEarlyBubblesStartForced == true else {
+            throw VerificationError.failed("Dependency/Blocker check failed: wd=\(depReport.workdaysUntilFinish ?? -1), soll=\(depReport.dailyWorkload.bubblesSollToday), doable=\(depReport.dailyWorkload.bubblesDoableToday), blocked=\(depReport.dailyWorkload.bubblesBlockedToday), forced=\(depReport.dailyWorkload.isEarlyBubblesStartForced)")
+        }
+        try repo.deleteProject(id: depBook.id)
+
         // Per-chapter lettering: manual count (40p), manual complete (100p), and automatic PDF completion (+100p)
+        settingsTight.missingArtPagesPerDay = 5.0
         try repo.setChapterLetteringProgress(chapterId: p27Ch1.id, isComplete: false, letteredPagesOverride: 40)
         let chAfterManualCount = try repo.fetchChapters(projectId: p27Project.id)
         let preFlightManualCount = PublishExportEngine.buildPreFlightReport(
@@ -2427,6 +2559,7 @@ public struct CoreVerifier {
         )
         guard repManualCount.totalLetteredPages == 40,
               repManualCount.remainingLetteringPages == 160,
+              repManualCount.totalProgressPercent == 35,
               repManualCount.chapterMilestones.first?.letteringSource == .manualCount else {
             throw VerificationError.failed("Manual chapter lettered page count failed")
         }
@@ -2454,11 +2587,35 @@ public struct CoreVerifier {
         )
         guard repAllLettered.totalLetteredPages == 200,
               repAllLettered.remainingLetteringPages == 0,
+              repAllLettered.totalProgressPercent == 75,
               repAllLettered.chapterMilestones.count == 2,
               repAllLettered.chapterMilestones[0].letteringSource == .manualComplete,
               repAllLettered.chapterMilestones[1].letteringSource == .chapterPDF,
               repAllLettered.status == .onTrack else {
             throw VerificationError.failed("Combined manual + automatic PDF lettering check failed")
+        }
+
+        // Verify lightweight titlebar PreFlight (checkAssetFilesOnDisk: false) matches full planner telemetry
+        let lightweightPreFlight = PublishExportEngine.buildPreFlightReport(
+            chapters: chAfterPdfAndComplete,
+            beats: try repo.fetchBeats(projectId: p27Project.id),
+            placements: try repo.fetchPlacements(projectId: p27Project.id),
+            assetsById: p27AssetsById,
+            checkAssetFilesOnDisk: false
+        )
+        let lightweightReport = PublishPlannerEngine.buildReport(
+            plan: fetchedPlan,
+            settings: settingsTight,
+            preFlight: lightweightPreFlight,
+            storyQuotaReport: p27QuotaReport0,
+            assets: p27Assets,
+            now: anchorDate,
+            calendar: utcCal
+        )
+        guard lightweightReport.totalProgressPercent == repAllLettered.totalProgressPercent,
+              lightweightReport.workdaysUntilFinish == repAllLettered.workdaysUntilFinish,
+              lightweightReport.dailyWorkload.artSollToday == repAllLettered.dailyWorkload.artSollToday else {
+            throw VerificationError.failed("Lightweight titlebar PreFlight/Planner parity check failed")
         }
 
         // Cover & Spine Spec calculation, 300 DPI PNG inspection & ISBN-13 validation
@@ -2525,12 +2682,222 @@ public struct CoreVerifier {
         }
         try repo.deleteProject(id: p27Project.id)
         let historyAfterCascade = try repo.fetchPublishExportHistory(projectId: p27Project.id)
-        guard historyAfterCascade.isEmpty else {
-            throw VerificationError.failed("PublishExportRecord project cascade delete failed")
+        let activityAfterCascade = try repo.fetchProductionActivityLogs(projectId: p27Project.id, sinceDayKey: nil)
+        guard historyAfterCascade.isEmpty && activityAfterCascade.isEmpty else {
+            throw VerificationError.failed("PublishExportRecord / production_activity_log cascade delete failed")
         }
 
         print("[PASS] 27. Publication Planner, Chapter Lettering Tracking, Cover/Spine Print Specs & Export History")
-        print("=== All 27 OmniVaultX Core Verification Checks Passed ===")
+
+        // 28. Batch Import Engine: Subfolder Toggle, Parallel Triage Analysis, In-Batch Dedup & Cancel
+        let batchRoot = tempRoot.appendingPathComponent("BatchImportRoot", isDirectory: true)
+        let subA = batchRoot.appendingPathComponent("subA", isDirectory: true)
+        let subANested = subA.appendingPathComponent("nested", isDirectory: true)
+        let subB = batchRoot.appendingPathComponent("subB", isDirectory: true)
+        let hiddenDir = batchRoot.appendingPathComponent(".hidden", isDirectory: true)
+        try FileManager.default.createDirectory(at: subANested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: subB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: hiddenDir, withIntermediateDirectories: true)
+
+        let topImg = batchRoot.appendingPathComponent("top1.png")
+        let subAImg = subA.appendingPathComponent("a1.png")
+        let nestedImg = subANested.appendingPathComponent("n1.png")
+        let dupOfA1Img = subB.appendingPathComponent("z_dup_of_a1.png")
+        let hiddenImg = hiddenDir.appendingPathComponent("skip_hidden.png")
+
+        try createTestPNG(at: topImg, keyword: "prompt", value: "lilith standing in castle")
+        try writePlainPNG(at: subAImg, width: 72, height: 96)
+        try writePlainPNG(at: nestedImg, width: 96, height: 72)
+        try FileManager.default.copyItem(at: subAImg, to: dupOfA1Img) // Exact copy across subfolders
+        try writePlainPNG(at: hiddenImg, width: 48, height: 48)
+
+        let recursiveDiscovery = BatchImportEngine.collectImageURLs(
+            from: [batchRoot],
+            excludingPaths: [],
+            includeSubfolders: true
+        )
+        let topOnlyDiscovery = BatchImportEngine.collectImageURLs(
+            from: [batchRoot],
+            excludingPaths: [],
+            includeSubfolders: false
+        )
+        guard recursiveDiscovery.urls.count == 4,
+              recursiveDiscovery.folderCount == 4,
+              !recursiveDiscovery.urls.contains(where: { $0.lastPathComponent == "skip_hidden.png" }),
+              topOnlyDiscovery.urls.count == 1,
+              topOnlyDiscovery.folderCount == 1,
+              topOnlyDiscovery.urls[0].lastPathComponent == "top1.png" else {
+            throw VerificationError.failed("Folder discovery subfolder toggle verification failed (rec=\(recursiveDiscovery.urls.count)/\(recursiveDiscovery.folderCount), top=\(topOnlyDiscovery.urls.count))")
+        }
+
+        // Put `top1.png` copy into Vault index to test in-memory 3-layer duplicate matching alongside in-batch dedup
+        let topSha = try ImageIntegrityEngine.computeFileSHA256(url: topImg)
+        let topFP = ImageIntegrityEngine.computePixelFingerprint(url: topImg)
+        let p28Project = try repo.createProject(name: "Batch Verify", volume: "Vol. 01")
+        let p28Char = try repo.createCharacter(projectId: p28Project.id, name: "Lilith", species: "Demon")
+        let indexedVaultAsset = VaultAsset(
+            id: UUID().uuidString,
+            shortId: "v28a",
+            filename: "vault_top1.png",
+            filePath: topImg.path,
+            originalFilename: "top1.png",
+            originalSha256: topSha,
+            currentSha256: topSha,
+            pixelHash: topFP.pixelHash,
+            dhash: topFP.dhash,
+            width: topFP.width,
+            height: topFP.height,
+            fileSize: topFP.fileSize,
+            fileExtension: "png",
+            characterId: p28Char.id,
+            projectId: p28Project.id
+        )
+        let p28VaultIndex = VaultAssetHashIndex(assets: [indexedVaultAsset])
+
+        final class P28ProgressRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var maxProcessed = 0
+            func record(_ val: Int) {
+                lock.lock()
+                if val > maxProcessed { maxProcessed = val }
+                lock.unlock()
+            }
+        }
+        let progressRecorder = P28ProgressRecorder()
+
+        let batchRes = await BatchImportEngine.analyzeTriageBatch(
+            urls: recursiveDiscovery.urls,
+            vaultIndex: p28VaultIndex,
+            presetCharacterId: nil,
+            presetTags: [],
+            availableTags: tags,
+            characters: [p28Char],
+            tagCategoryMap: [:],
+            cancelFlag: AtomicCancelFlag(),
+            maxConcurrency: 4
+        ) { update in
+            progressRecorder.record(update.processed)
+        }
+
+        guard batchRes.processedCount == 4,
+              batchRes.inBatchSkippedCount == 1,
+              batchRes.items.count == 3,
+              batchRes.items.contains(where: { $0.filename == "a1.png" }),
+              !batchRes.items.contains(where: { $0.filename == "z_dup_of_a1.png" }),
+              batchRes.vaultDuplicateCount == 1,
+              batchRes.items.first(where: { $0.filename == "top1.png" })?.duplicateOfAsset?.id == indexedVaultAsset.id,
+              progressRecorder.maxProcessed == 4,
+              batchRes.wasCancelled == false else {
+            throw VerificationError.failed("Parallel BatchImportEngine dedup/index check failed: items=\(batchRes.items.count), skipped=\(batchRes.inBatchSkippedCount), dups=\(batchRes.vaultDuplicateCount)")
+        }
+
+        // Pre-cancelled flag should abort cleanly with zero items and wasCancelled == true
+        let cancelledRes = await BatchImportEngine.analyzeTriageBatch(
+            urls: recursiveDiscovery.urls,
+            vaultIndex: p28VaultIndex,
+            presetCharacterId: nil,
+            presetTags: [],
+            availableTags: tags,
+            characters: [p28Char],
+            tagCategoryMap: [:],
+            cancelFlag: AtomicCancelFlag(initiallyCancelled: true),
+            maxConcurrency: 4
+        )
+        guard cancelledRes.wasCancelled, cancelledRes.items.isEmpty else {
+            throw VerificationError.failed("BatchImportEngine cancel flag check failed")
+        }
+
+        try repo.deleteProject(id: p28Project.id)
+        print("[PASS] 28. Batch Import Engine: Subfolder Toggle, Parallel Analysis, In-Batch Dedup & Cancel")
+
+        // 29. Architecture Hardening: SQLite Savepoints & Step Errors, OmniFormatters & CGImage ThumbnailCache
+        let db29Path = tempRoot.appendingPathComponent("hardening29.sqlite").path
+        let db29 = try SQLiteDatabase(path: db29Path)
+        let busyTimeouts: [Int] = try db29.query(sql: "PRAGMA busy_timeout;") { stmt in
+            SQLiteDatabase.columnInt(stmt, index: 0)
+        }
+        guard (busyTimeouts.first ?? 0) >= 5000 else {
+            throw VerificationError.failed("Expected busy_timeout >= 5000, got \(busyTimeouts)")
+        }
+
+        try db29.execute(sql: "CREATE TABLE kv29 (id INTEGER PRIMARY KEY, val TEXT NOT NULL);")
+        try db29.transaction {
+            try db29.executeUpdate(sql: "INSERT INTO kv29 (id, val) VALUES (?, ?);", bindings: [1, "outer"])
+            do {
+                try db29.transaction {
+                    try db29.executeUpdate(sql: "INSERT INTO kv29 (id, val) VALUES (?, ?);", bindings: [2, "inner_abort"])
+                    throw VerificationError.failed("intentional inner rollback")
+                }
+                throw VerificationError.failed("Inner failing transaction should have thrown")
+            } catch VerificationError.failed("intentional inner rollback") {
+                // Expected savepoint rollback
+            }
+            try db29.transaction {
+                try db29.executeUpdate(sql: "INSERT INTO kv29 (id, val) VALUES (?, ?);", bindings: [3, "inner_commit"])
+            }
+        }
+        let committedIds: [Int] = try db29.query(sql: "SELECT id FROM kv29 ORDER BY id ASC;") { stmt in
+            SQLiteDatabase.columnInt(stmt, index: 0)
+        }
+        guard committedIds == [1, 3] else {
+            throw VerificationError.failed("Savepoint nesting failed: expected [1, 3], got \(committedIds)")
+        }
+
+        var queryStepThrew = false
+        do {
+            let _: [Int] = try db29.query(sql: "INSERT INTO kv29 (id, val) VALUES (1, 'dup') RETURNING id;") { stmt in
+                SQLiteDatabase.columnInt(stmt, index: 0)
+            }
+        } catch {
+            queryStepThrew = true
+        }
+        guard queryStepThrew else {
+            throw VerificationError.failed("SQLiteDatabase.query should throw on sqlite3_step error")
+        }
+
+        let sampleDate29 = Date(timeIntervalSince1970: 1_700_000_000)
+        let shortMonth29 = OmniFormatters.shortMonthDay(sampleDate29)
+        let medium29 = OmniFormatters.mediumDate(sampleDate29)
+        let weekday29 = OmniFormatters.weekdayShortDate(sampleDate29)
+        let backupTs29 = OmniFormatters.backupTimestamp(sampleDate29)
+        guard shortMonth29.contains("Nov"),
+              medium29.contains("2023"),
+              !weekday29.isEmpty,
+              !backupTs29.isEmpty,
+              OmniFormatters.fileBytes(0) == "0 KB",
+              !OmniFormatters.fileBytes(2048).isEmpty else {
+            throw VerificationError.failed("OmniFormatters check failed: \(shortMonth29) / \(medium29)")
+        }
+
+        let thumbDir29 = tempRoot.appendingPathComponent("thumb29", isDirectory: true)
+        let thumbCache29 = ThumbnailCache(cacheDirectory: thumbDir29)
+        let png29URL = tempRoot.appendingPathComponent("thumb29_src.png")
+        try writePlainPNG(at: png29URL, width: 320, height: 180)
+        guard let thumbImg29 = await thumbCache29.thumbnail(forKey: "k29", fileURL: png29URL, maxPixelSize: 160),
+              thumbImg29.size.width > 0, thumbImg29.size.width <= 160 else {
+            throw VerificationError.failed("ThumbnailCache thumbnail decode/resize failed")
+        }
+        guard thumbCache29.computeDiskStats().thumbnailCount == 1 else {
+            throw VerificationError.failed("ThumbnailCache expected 1 cached thumbnail on disk")
+        }
+        guard FileManager.default.fileExists(atPath: thumbCache29.cacheFileURL(forKey: "k29").path) else {
+            throw VerificationError.failed("ThumbnailCache JPEG file missing on disk")
+        }
+        guard thumbCache29.cachedImage(forKey: "k29", fileURL: png29URL) != nil else {
+            throw VerificationError.failed("ThumbnailCache cachedImage lookup failed")
+        }
+        guard let fullImg29 = await thumbCache29.fullImage(fileURL: png29URL, maxPixelSize: 200),
+              fullImg29.size.width > 0 else {
+            throw VerificationError.failed("ThumbnailCache fullImage decode failed")
+        }
+        thumbCache29.invalidate(key: "k29")
+        guard thumbCache29.computeDiskStats().thumbnailCount == 0,
+              !FileManager.default.fileExists(atPath: thumbCache29.cacheFileURL(forKey: "k29").path) else {
+            throw VerificationError.failed("ThumbnailCache invalidate did not clear disk cache")
+        }
+        print("[PASS] 29. Hardening: SQLite busy_timeout & Savepoints, query() Step Errors, OmniFormatters & CGImage ThumbnailCache")
+
+        print("=== All 29 OmniVaultX Core Verification Checks Passed ===")
     }
 
     // MARK: - Test Image Generators

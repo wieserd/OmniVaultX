@@ -37,30 +37,42 @@ public struct StoryOverviewStatusSectionView: View {
         let accent: Color = qReport.missingQuotas == 0 ? OmniTheme.statusSuccess : OmniTheme.highlight
         let unmetPreview = qReport.allItems.filter { !$0.isMet }.prefix(3)
 
-        return Button {
-            withAnimation(.smooth(duration: 0.16)) {
-                vaultStore.storyOverviewMode = .quotas
+        return OmniCollapsibleCard(
+            id: "story.overview.quotas",
+            title: "STORY QUOTAS (PLACED PAGES ONLY)",
+            icon: .checklist,
+            iconColor: accent,
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.55,
+            borderColor: accent.opacity(0.38),
+            titleColor: OmniTheme.textPrimary,
+            trailing: {
+                Button {
+                    withAnimation(.smooth(duration: 0.16)) {
+                        vaultStore.storyOverviewMode = .quotas
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Open Quotas →")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(OmniTheme.highlight)
+                    }
+                }
+                .buttonStyle(.plain)
+                .pointingHandCursor()
             }
-        } label: {
+        ) {
             HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 7) {
-                        OmniIcon(.checklist, size: 12, color: accent)
-                        Text("STORY QUOTAS (PLACED PAGES ONLY)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .tracking(1.1)
-                            .foregroundColor(OmniTheme.textPrimary)
-                    }
-                    HStack(spacing: 10) {
-                        Text("\(qReport.metQuotas) / \(qReport.totalQuotas) rules met")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(accent)
-                        Text("·")
-                            .foregroundColor(OmniTheme.textMuted)
-                        Text("\(qReport.totalFulfilledCappedHits)/\(qReport.totalRequiredHits) hits (\(pct)%)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(OmniTheme.textSecondary)
-                    }
+                HStack(spacing: 10) {
+                    Text("\(qReport.metQuotas) / \(qReport.totalQuotas) rules met")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(accent)
+                    Text("·")
+                        .foregroundColor(OmniTheme.textMuted)
+                    Text("\(qReport.totalFulfilledCappedHits)/\(qReport.totalRequiredHits) hits (\(pct)%)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(OmniTheme.textSecondary)
                 }
 
                 Spacer()
@@ -84,17 +96,8 @@ public struct StoryOverviewStatusSectionView: View {
                         .padding(.vertical, 4)
                         .background(Capsule().fill(OmniTheme.statusSuccess.opacity(0.16)))
                 }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(OmniTheme.textMuted)
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.55)))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(accent.opacity(0.38), lineWidth: 1.0))
         }
-        .buttonStyle(.plain)
-        .pointingHandCursor()
     }
 
     private var healthBanner: some View {
@@ -194,18 +197,15 @@ public struct StoryOverviewStatusSectionView: View {
     }
 
     private var readinessMatrixCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("CHAPTER READINESS (4 SIGNALS)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-                Text("Click any signal cell to jump directly to that studio")
-                    .font(.system(size: 10))
-                    .foregroundColor(OmniTheme.textMuted)
-            }
-
+        OmniCollapsibleCard(
+            id: "story.overview.readiness_matrix",
+            title: "CHAPTER READINESS (4 SIGNALS)",
+            subtitle: "Click any signal cell to jump directly to that studio",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.48,
+            headerSpacing: 10
+        ) {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text("CHAPTER")
@@ -237,9 +237,6 @@ public struct StoryOverviewStatusSectionView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.48)))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func readinessRowView(row: StoryChapterReadinessRow, index: Int) -> some View {
@@ -347,7 +344,6 @@ public struct StoryOverviewStatusSectionView: View {
 public struct StoryCharacterPairingsSectionView: View {
     @ObservedObject var vaultStore: VaultStore
     let analytics: StoryComprehensiveAnalytics
-    @State private var isExpanded: Bool = true
 
     public init(vaultStore: VaultStore, analytics: StoryComprehensiveAnalytics) {
         self.vaultStore = vaultStore
@@ -355,91 +351,74 @@ public struct StoryCharacterPairingsSectionView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.smooth(duration: 0.16)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(OmniTheme.textMuted)
-                    OmniIcon(.characters, size: 12, color: OmniTheme.highlight)
-                    Text("CHARACTER PAIRINGS (CO-APPEARANCES)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .tracking(1.2)
-                        .foregroundColor(OmniTheme.textPrimary)
-                    Text("\(analytics.pairings.count) shared pair(s)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(OmniTheme.textMuted)
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointingHandCursor()
+        OmniCollapsibleCard(
+            id: "story.overview.pairings",
+            title: "CHARACTER PAIRINGS (CO-APPEARANCES)",
+            icon: .characters,
+            iconColor: OmniTheme.highlight,
+            subtitle: "\(analytics.pairings.count) shared pair(s)",
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.48,
+            borderWidth: 0.9,
+            titleColor: OmniTheme.textPrimary,
+            headerSpacing: 10
+        ) {
+            if analytics.pairings.isEmpty && analytics.unmetMainPairs.isEmpty {
+                Text("Tag pages with a Primary Character + Co-Star(s) to see shared scene pairings here.")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(OmniTheme.textMuted)
+            } else {
+                if !analytics.pairings.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 8)], spacing: 8) {
+                        ForEach(analytics.pairings) { pair in
+                            let orderedIds = pair.charA.id < pair.charB.id ? (pair.charA.id, pair.charB.id) : (pair.charB.id, pair.charA.id)
+                            let isSelected = vaultStore.storyOverviewSelection == .pairing(charAId: orderedIds.0, charBId: orderedIds.1)
 
-            if isExpanded {
-                if analytics.pairings.isEmpty && analytics.unmetMainPairs.isEmpty {
-                    Text("Tag pages with a Primary Character + Co-Star(s) to see shared scene pairings here.")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(OmniTheme.textMuted)
-                } else {
-                    if !analytics.pairings.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 8)], spacing: 8) {
-                            ForEach(analytics.pairings) { pair in
-                                let orderedIds = pair.charA.id < pair.charB.id ? (pair.charA.id, pair.charB.id) : (pair.charB.id, pair.charA.id)
-                                let isSelected = vaultStore.storyOverviewSelection == .pairing(charAId: orderedIds.0, charBId: orderedIds.1)
-
-                                Button {
-                                    vaultStore.storyOverviewSelection = .pairing(charAId: orderedIds.0, charBId: orderedIds.1)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("\(pair.charA.name) × \(pair.charB.name)")
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundColor(OmniTheme.textPrimary)
-                                                .lineLimit(1)
-                                            Text("Across \(pair.chaptersTogetherCount) chapter(s)")
-                                                .font(.system(size: 9.5))
-                                                .foregroundColor(OmniTheme.textMuted)
-                                        }
-                                        Spacer()
-                                        Text("\(pair.sharedPagesCount)p")
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundColor(OmniTheme.highlight)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(Capsule().fill(OmniTheme.highlight.opacity(0.16)))
+                            Button {
+                                vaultStore.storyOverviewSelection = .pairing(charAId: orderedIds.0, charBId: orderedIds.1)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(pair.charA.name) × \(pair.charB.name)")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(OmniTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text("Across \(pair.chaptersTogetherCount) chapter(s)")
+                                            .font(.system(size: 9.5))
+                                            .foregroundColor(OmniTheme.textMuted)
                                     }
-                                    .padding(9)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? OmniTheme.burgundy.opacity(0.55) : OmniTheme.bgCard.opacity(0.48)))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(isSelected ? OmniTheme.highlight : OmniTheme.borderSubtle, lineWidth: isSelected ? 1.4 : 0.8))
+                                    Spacer()
+                                    Text("\(pair.sharedPagesCount)p")
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .foregroundColor(OmniTheme.highlight)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(OmniTheme.highlight.opacity(0.16)))
                                 }
-                                .buttonStyle(.plain)
-                                .pointingHandCursor()
+                                .padding(9)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? OmniTheme.burgundy.opacity(0.55) : OmniTheme.bgCard.opacity(0.48)))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(isSelected ? OmniTheme.highlight : OmniTheme.borderSubtle, lineWidth: isSelected ? 1.4 : 0.8))
                             }
+                            .buttonStyle(.plain)
+                            .pointingHandCursor()
                         }
                     }
+                }
 
-                    if !analytics.unmetMainPairs.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("UNMET ACTIVE PAIRS (0 SHARED PAGES)")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textMuted)
-                            Text(analytics.unmetMainPairs.prefix(12).map { "\($0.charA.name) × \($0.charB.name)" }.joined(separator: "  ·  "))
-                                .font(.system(size: 10.5))
-                                .foregroundColor(OmniTheme.textSecondary)
-                        }
-                        .padding(.top, 4)
+                if !analytics.unmetMainPairs.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("UNMET ACTIVE PAIRS (0 SHARED PAGES)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+                        Text(analytics.unmetMainPairs.prefix(12).map { "\($0.charA.name) × \($0.charB.name)" }.joined(separator: "  ·  "))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(OmniTheme.textSecondary)
                     }
+                    .padding(.top, 4)
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OmniTheme.bgDeep.opacity(0.48)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
     }
 }
 
@@ -715,8 +694,7 @@ public struct StoryOverviewDoctorSectionView: View {
                 .font(.system(size: 11))
                 .foregroundColor(OmniTheme.textSecondary)
             Spacer()
-            Stepper("\(value.wrappedValue)", value: value, in: range, step: step)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+            OmniStepper(value: value, in: range, step: step, showsValue: true)
         }
     }
 }
@@ -767,19 +745,22 @@ public struct StoryOverviewPacingMotifsSectionView: View {
 
     // Card 1: Template Pacing & Page-Turn Check
     private var pacingAndSpreadCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("TEMPLATE PACING & PAGE-TURN CHECK")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-                let isEven = analytics.healthScore.isTotalPageCountEven
+        let isEven = analytics.healthScore.isTotalPageCountEven
+
+        return OmniCollapsibleCard(
+            id: "story.overview.pacing",
+            title: "TEMPLATE PACING & PAGE-TURN CHECK",
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.5,
+            borderWidth: 0.9,
+            headerSpacing: 10,
+            trailing: {
                 Text("Total: \(analytics.totalPlacedPages)p (\(isEven ? "Even ✓" : "Odd Page Count"))")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(isEven ? OmniTheme.statusSuccess : OmniTheme.statusWarning)
             }
-
+        ) {
             VStack(spacing: 7) {
                 ForEach(analytics.pacingSummaries) { summary in
                     HStack(spacing: 10) {
@@ -794,13 +775,9 @@ public struct StoryOverviewPacingMotifsSectionView: View {
 
                         GeometryReader { geo in
                             let maxRef = max(summary.targetPages, summary.placedPages, 1)
-                            let fillW = geo.size.width * CGFloat(Double(summary.placedPages) / Double(maxRef))
                             let targetX = geo.size.width * CGFloat(Double(summary.targetPages) / Double(maxRef))
                             ZStack(alignment: .leading) {
-                                Capsule().fill(OmniTheme.bgCard.opacity(0.7))
-                                Capsule()
-                                    .fill(summary.isOverlength ? OmniTheme.statusWarning : (summary.placedPages >= summary.targetPages ? OmniTheme.statusSuccess : OmniTheme.highlight))
-                                    .frame(width: max(summary.placedPages > 0 ? 4 : 0, fillW))
+                                OmniProgressBar(progress: Double(summary.placedPages) / Double(maxRef), height: 7)
                                 Rectangle()
                                     .fill(Color.white.opacity(0.65))
                                     .frame(width: 1.5, height: 10)
@@ -835,22 +812,21 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
     }
 
     // Card 2: 11-Category Tag Variety Mix
     private var categoryTagMixCard: some View {
         let mixes = vaultStore.storyTagMixForSelectedCategory
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("\(TagTaxonomy.categories.count)-CATEGORY TAG VARIETY PER CHAPTER")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        return OmniCollapsibleCard(
+            id: "story.overview.tag_mix",
+            title: "\(TagTaxonomy.categories.count)-CATEGORY TAG VARIETY PER CHAPTER",
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.5,
+            borderWidth: 0.9,
+            headerSpacing: 10,
+            trailing: {
                 Menu {
                     ForEach(TagTaxonomy.categories, id: \.id) { cat in
                         Button {
@@ -883,7 +859,7 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 .fixedSize()
                 .pointingHandCursor()
             }
-
+        ) {
             VStack(spacing: 6) {
                 ForEach(mixes) { mix in
                     HStack(spacing: 10) {
@@ -922,27 +898,22 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
     }
 
     // Card 3: Dialogue Density & Silent Pages
     private var dialogueDensityCard: some View {
         let maxWords = max(1, analytics.pacingSummaries.map(\.totalWordCount).max() ?? 1)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("DIALOGUE DENSITY & SILENT VISUALS")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-                Text("\(analytics.totalWords) total words · \(analytics.totalSilentPages) silent pages")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(OmniTheme.textMuted)
-            }
-
+        return OmniCollapsibleCard(
+            id: "story.overview.dialogue_density",
+            title: "DIALOGUE DENSITY & SILENT VISUALS",
+            subtitle: "\(analytics.totalWords) total words · \(analytics.totalSilentPages) silent pages",
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.5,
+            borderWidth: 0.9,
+            headerSpacing: 10
+        ) {
             VStack(spacing: 6) {
                 ForEach(analytics.pacingSummaries) { summary in
                     HStack(spacing: 10) {
@@ -952,16 +923,7 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                             .lineLimit(1)
                             .frame(width: 190, alignment: .leading)
 
-                        GeometryReader { geo in
-                            let ratio = Double(summary.totalWordCount) / Double(maxWords)
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(OmniTheme.bgCard.opacity(0.7))
-                                Capsule()
-                                    .fill(summary.avgWordsPerPage > Double(vaultStore.storyAuditThresholds.maxWordsPerPage) ? OmniTheme.statusWarning : OmniTheme.highlight)
-                                    .frame(width: max(summary.totalWordCount > 0 ? 4 : 0, geo.size.width * CGFloat(ratio)))
-                            }
-                        }
-                        .frame(height: 7)
+                        OmniProgressBar(progress: Double(summary.totalWordCount) / Double(maxWords), height: 6)
 
                         Text("\(summary.totalWordCount)w · Ø \(Int(summary.avgWordsPerPage.rounded()))w/p · \(summary.silentPagesCount) silent")
                             .font(.system(size: 9.5, design: .monospaced))
@@ -971,20 +933,18 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
     }
 
     // Card 4: Running-Gag & Motif Heatmap
     private var motifHeatmapCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("RUNNING GAGS & MOTIFS TRACKER (\(analytics.motifRows.count))")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        OmniCollapsibleCard(
+            id: "story.overview.motif_heatmap",
+            title: "RUNNING GAGS & MOTIFS TRACKER (\(analytics.motifRows.count))",
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.5,
+            borderWidth: 0.9,
+            trailing: {
                 Button {
                     withAnimation(.smooth(duration: 0.16)) {
                         showNewMotifForm.toggle()
@@ -1003,7 +963,7 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 .buttonStyle(.plain)
                 .pointingHandCursor()
             }
-
+        ) {
             if showNewMotifForm {
                 newMotifComposer
             }
@@ -1042,9 +1002,6 @@ public struct StoryOverviewPacingMotifsSectionView: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
     }
 
     private func motifHeatmapRow(_ mRow: StoryMotifRow) -> some View {

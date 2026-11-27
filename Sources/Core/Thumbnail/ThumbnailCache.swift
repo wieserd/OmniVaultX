@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 public extension Notification.Name {
     static let omniVaultXThumbnailsDidChange = Notification.Name("OmniVaultXThumbnailsDidChange")
@@ -116,7 +117,7 @@ public final class ThumbnailCache: @unchecked Sendable {
 
         let diskURL = cacheFileURL(forKey: key)
         let sigURL = signatureFileURL(forKey: key)
-        let result: (image: NSImage, sig: String)? = await Task.detached(priority: .userInitiated) {
+        let result: (cgImage: CGImage, sig: String)? = await Task.detached(priority: .userInitiated) {
             let sig = Self.fileSignature(for: fileURL)
             guard sig != "missing",
                   let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else { return nil }
@@ -128,34 +129,41 @@ public final class ThumbnailCache: @unchecked Sendable {
             guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
                 return nil
             }
-            let nsImage = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
 
-            if let tiff = nsImage.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiff),
-               let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.84]) {
-                let sigData = Data(sig.utf8)
-                self.diskQueue.async {
-                    try? FileManager.default.createDirectory(at: diskURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? jpeg.write(to: diskURL, options: .atomic)
-                    try? sigData.write(to: sigURL, options: .atomic)
+            if let mutableData = CFDataCreateMutable(nil, 0),
+               let dest = CGImageDestinationCreateWithData(mutableData, UTType.jpeg.identifier as CFString, 1, nil) {
+                let destOpts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.84]
+                CGImageDestinationAddImage(dest, cgThumb, destOpts as CFDictionary)
+                if CGImageDestinationFinalize(dest) {
+                    let jpegData = mutableData as Data
+                    let sigData = Data(sig.utf8)
+                    self.diskQueue.async {
+                        try? FileManager.default.createDirectory(at: diskURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? jpegData.write(to: diskURL, options: .atomic)
+                        try? sigData.write(to: sigURL, options: .atomic)
+                    }
                 }
             }
-            return (nsImage, sig)
+            return (cgThumb, sig)
         }.value
 
         if let result {
+            let nsImage = NSImage(
+                cgImage: result.cgImage,
+                size: NSSize(width: result.cgImage.width, height: result.cgImage.height)
+            )
             let memKey = "\(key)|\(result.sig)"
-            memoryCache.setObject(result.image, forKey: memKey as NSString)
+            memoryCache.setObject(nsImage, forKey: memKey as NSString)
             trackMemoryKey(memKey, forBaseKey: key)
-            return result.image
+            return nsImage
         }
         return nil
     }
 
     public func fullImage(fileURL: URL, maxPixelSize: CGFloat = 2200) async -> NSImage? {
-        await Task.detached(priority: .userInitiated) {
+        let cgImage: CGImage? = await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
-                return NSImage(contentsOf: fileURL)
+                return nil
             }
             let opts: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -163,10 +171,15 @@ public final class ThumbnailCache: @unchecked Sendable {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
             ]
             if let cgImg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) {
-                return NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                return cgImg
             }
-            return NSImage(contentsOf: fileURL)
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
         }.value
+
+        if let cgImage {
+            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        }
+        return NSImage(contentsOf: fileURL)
     }
 
     public func invalidate(key: String) {
@@ -178,8 +191,12 @@ public final class ThumbnailCache: @unchecked Sendable {
         for memKey in tracked {
             memoryCache.removeObject(forKey: memKey as NSString)
         }
-        try? FileManager.default.removeItem(at: cacheFileURL(forKey: key))
-        try? FileManager.default.removeItem(at: signatureFileURL(forKey: key))
+        let diskURL = cacheFileURL(forKey: key)
+        let sigURL = signatureFileURL(forKey: key)
+        diskQueue.sync {
+            try? FileManager.default.removeItem(at: diskURL)
+            try? FileManager.default.removeItem(at: sigURL)
+        }
     }
 
     public struct CacheStats: Equatable, Sendable {

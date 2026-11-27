@@ -91,16 +91,8 @@ public struct PublishAffinityView: View {
                     }
                 }
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.75))
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(report.isPdfMergeReady ? OmniTheme.statusSuccess : OmniTheme.highlight)
-                            .frame(width: max(0, geo.size.width * report.pdfCompletionRatio))
-                    }
-                }
-                .frame(height: 5)
-                .frame(maxWidth: 420)
+                OmniProgressBar(progress: report.pdfCompletionRatio, height: 5)
+                    .frame(maxWidth: 420)
 
                 Text(report.isPdfMergeReady
                      ? "Every chapter has a valid PDF attached. Click 'Merge Final PDF/X-1a…' to combine them in exact Story order."
@@ -195,15 +187,15 @@ public struct PublishAffinityView: View {
     private func mergeControlsCard(report: PreFlightReport) -> some View {
         let profiles = vaultStore.availablePublishICCProfiles
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return OmniCollapsibleCard(
+            id: "publish.preflight.merge",
+            title: "PDF/X-1a MERGE & COLOR PROFILE",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.58
+        ) {
             HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PDF/X-1a MERGE & COLOR PROFILE")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .tracking(1.2)
-                        .foregroundColor(OmniTheme.textSecondary)
-
-                    Menu {
+                Menu {
                         ForEach(profiles) { opt in
                             Button {
                                 vaultStore.selectedPublishICCProfile = opt
@@ -240,7 +232,6 @@ public struct PublishAffinityView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     .pointingHandCursor()
-                }
 
                 Spacer()
 
@@ -319,26 +310,18 @@ public struct PublishAffinityView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.statusSuccess.opacity(0.4), lineWidth: 0.8))
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.58)))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func chapterAttachmentsSection(report: PreFlightReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("CHAPTER AFFINITY PROJECTS & PDF PRE-FLIGHT")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-
-                Spacer()
-
-                Text("Drag & drop .afpub / .afdesign / .afphoto or .pdf directly onto any chapter")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(OmniTheme.textMuted)
-            }
-
+        OmniCollapsibleCard(
+            id: "publish.preflight.chapters",
+            title: "CHAPTER AFFINITY PROJECTS & PDF PRE-FLIGHT",
+            subtitle: "Drag & drop .afpub / .afdesign / .afphoto or .pdf directly onto any chapter",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.45,
+            headerSpacing: 10
+        ) {
             ForEach(report.chapterSummaries) { summary in
                 ChapterPublishRowView(summary: summary, vaultStore: vaultStore)
             }
@@ -402,15 +385,16 @@ public struct PublishAffinityView: View {
                 }
 
                 if !report.chapterSummaries.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("CHAPTER BREAKDOWN (PDF PRE-FLIGHT & ART FINISHED ✓)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .tracking(1.3)
-                            .foregroundColor(OmniTheme.textSecondary)
-
+                    OmniCollapsibleCard(
+                        id: "publish.manifest.chapters",
+                        title: "CHAPTER BREAKDOWN (PDF PRE-FLIGHT & ART FINISHED ✓)",
+                        padding: 14,
+                        cornerRadius: 13,
+                        fillOpacity: 0.5,
+                        headerSpacing: 10
+                    ) {
                         ForEach(report.chapterSummaries) { summary in
                             let target = max(1, summary.chapter.targetPages)
-                            let placedRatio = min(1.0, Double(summary.totalPlaced) / Double(target))
                             let finishedRatio = min(1.0, Double(summary.finishedCount) / Double(target))
 
                             VStack(alignment: .leading, spacing: 6) {
@@ -434,22 +418,10 @@ public struct PublishAffinityView: View {
                                         .foregroundColor(summary.isChapterFinished ? OmniTheme.statusSuccess : OmniTheme.textSecondary)
                                 }
 
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(OmniTheme.bgDeep.opacity(0.75))
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(Color(hex: summary.chapter.colorHex).opacity(0.45))
-                                            .frame(width: max(0, geo.size.width * placedRatio))
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(OmniTheme.statusSuccess)
-                                            .frame(width: max(0, geo.size.width * finishedRatio))
-                                    }
-                                }
-                                .frame(height: 6)
+                                OmniProgressBar(progress: finishedRatio, height: 6)
                             }
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgDeep.opacity(0.5)))
+                            .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.45)))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(summary.isPdfReady ? OmniTheme.statusSuccess.opacity(0.4) : OmniTheme.borderSubtle, lineWidth: 0.9))
                         }
                     }
@@ -464,18 +436,19 @@ public struct PublishAffinityView: View {
     private var exportHistorySection: some View {
         let records = vaultStore.publishExportHistory
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("EXPORT HISTORY (FINAL PDF/X-1a)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        return OmniCollapsibleCard(
+            id: "publish.manifest.export_history",
+            title: "EXPORT HISTORY (FINAL PDF/X-1a)",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5,
+            headerSpacing: 10,
+            trailing: {
                 Text("\(records.count) RECORD\(records.count == 1 ? "" : "S")")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundColor(OmniTheme.textMuted)
             }
-
+        ) {
             if records.isEmpty {
                 HStack(spacing: 10) {
                     OmniIcon(.file, size: 15, color: OmniTheme.textMuted)
@@ -500,7 +473,7 @@ public struct PublishAffinityView: View {
                                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .foregroundColor(OmniTheme.textPrimary)
                                     .lineLimit(1)
-                                Text("\(DateFormatter.localizedString(from: record.exportedDate, dateStyle: .medium, timeStyle: .short)) · \(record.mergedChapterCount) ch · \(record.totalPageCount)p · \(record.fileSizeText) · \(record.iccProfileName)")
+                                Text("\(OmniFormatters.mediumDateTime(record.exportedDate)) · \(record.mergedChapterCount) ch · \(record.totalPageCount)p · \(record.fileSizeText) · \(record.iccProfileName)")
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(OmniTheme.textSecondary)
                                     .lineLimit(1)

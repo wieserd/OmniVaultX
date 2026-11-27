@@ -670,18 +670,8 @@ public struct StoryOverviewView: View {
                             .foregroundColor(OmniTheme.statusWarning.opacity(0.9))
                     }
 
-                    GeometryReader { geo in
-                        let w = geo.size.width * CGFloat(min(1.0, max(0.0, report.unassignedPercent / 100.0)))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                            if w > 0 {
-                                Capsule()
-                                    .fill(OmniTheme.statusWarning)
-                                    .frame(width: max(2, w))
-                            }
-                        }
-                    }
-                    .frame(width: barColWidth - 18, height: 5)
+                    OmniProgressBar(progress: report.unassignedPercent / 100.0, height: 5)
+                        .frame(width: barColWidth - 18)
                 }
                 .frame(width: barColWidth, alignment: .leading)
 
@@ -981,32 +971,35 @@ public struct StoryOverviewView: View {
     }
 
     private func chapterGapCard(group: StoryChapterGapGroup) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Color(hex: group.chapter.colorHex))
-                    .frame(width: 8, height: 8)
+        OmniCollapsibleCard(
+            id: "story.overview.gaps.\(group.chapter.id)",
+            title: String(format: "CH %02d · %@", group.chapterNumber, group.chapter.title),
+            padding: 14,
+            cornerRadius: 12,
+            fillOpacity: 0.55,
+            titleFontSize: 12,
+            titleColor: OmniTheme.textPrimary,
+            headerSpacing: 10,
+            trailing: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color(hex: group.chapter.colorHex))
+                        .frame(width: 8, height: 8)
 
-                Text(String(format: "CH %02d · %@", group.chapterNumber, group.chapter.title))
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(OmniTheme.textPrimary)
-                    .lineLimit(1)
+                    Text("\(group.placedPages)/\(group.targetPages)p placed")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(OmniTheme.textSecondary)
 
-                Spacer()
-
-                Text("\(group.placedPages)/\(group.targetPages)p placed")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundColor(OmniTheme.textSecondary)
-
-                Text("+\(group.missingPages) missing")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(OmniTheme.statusWarning)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(OmniTheme.statusWarning.opacity(0.14)))
-                    .overlay(Capsule().stroke(OmniTheme.statusWarning.opacity(0.45), lineWidth: 0.8))
+                    Text("+\(group.missingPages) missing")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.statusWarning)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(OmniTheme.statusWarning.opacity(0.14)))
+                        .overlay(Capsule().stroke(OmniTheme.statusWarning.opacity(0.45), lineWidth: 0.8))
+                }
             }
-
+        ) {
             let purposeTrimmed = group.chapter.purpose.trimmingCharacters(in: .whitespacesAndNewlines)
             if !purposeTrimmed.isEmpty {
                 Text(purposeTrimmed)
@@ -1076,9 +1069,6 @@ public struct StoryOverviewView: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(OmniTheme.bgDeep.opacity(0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func jumpToGap(_ gap: StoryBeatGap) {

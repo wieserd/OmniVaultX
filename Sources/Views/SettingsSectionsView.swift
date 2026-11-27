@@ -18,20 +18,18 @@ public struct OmniSettingsCard<Content: View>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) {
-                OmniIcon(icon, size: 12, color: OmniTheme.highlight)
-                Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.4)
-                    .foregroundColor(OmniTheme.textSecondary)
-            }
+        OmniCollapsibleCard(
+            id: OmniCardCollapseStore.normalizedId(prefix: "settings", title: title),
+            title: title,
+            icon: icon,
+            iconColor: OmniTheme.highlight,
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.45,
+            headerSpacing: 12
+        ) {
             content()
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OmniTheme.bgDeep.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 }
 
@@ -84,12 +82,12 @@ public struct SettingsSearchEntry: Identifiable, Sendable {
         ),
         SettingsSearchEntry(
             id: "triage-behavior",
-            title: "Triage Behavior (Keep / Reject)",
+            title: "Triage Behavior (Keep / Reject & Subfolders)",
             tabId: "settings.vault",
             tabTitle: "Vault & Triage",
             icon: .inbox,
-            summary: "Configure Copy vs. Move on Keep and Remove vs. Trash on Reject.",
-            keywords: ["triage", "keep", "reject", "copy", "move", "trash", "cleanup"]
+            summary: "Configure Copy vs. Move on Keep, Remove vs. Trash on Reject, and recursive subfolder scanning on folder import.",
+            keywords: ["triage", "keep", "reject", "copy", "move", "trash", "cleanup", "subfolder", "recursive", "folder", "batch", "import"]
         ),
         SettingsSearchEntry(
             id: "data-integrity",
@@ -311,19 +309,17 @@ public struct VaultAuditThresholdsCard: View {
                                 .foregroundColor(OmniTheme.highlight)
                         }
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: {
-                                let cur = vaultStore.vaultAuditThresholds.targetAspectRatio
-                                return aspectPresets.min(by: { abs($0.ratio - cur) < abs($1.ratio - cur) })?.ratio ?? (2.0 / 3.0)
-                            },
-                            set: { vaultStore.vaultAuditThresholds.targetAspectRatio = $0 }
-                        )) {
-                            ForEach(aspectPresets, id: \.ratio) { preset in
-                                Text(preset.label).tag(preset.ratio)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 145)
+                        OmniDropdownMenu(
+                            selection: Binding(
+                                get: {
+                                    let cur = vaultStore.vaultAuditThresholds.targetAspectRatio
+                                    return aspectPresets.min(by: { abs($0.ratio - cur) < abs($1.ratio - cur) })?.ratio ?? (2.0 / 3.0)
+                                },
+                                set: { vaultStore.vaultAuditThresholds.targetAspectRatio = $0 }
+                            ),
+                            options: aspectPresets.map { ($0.ratio, $0.label) }
+                        )
+                        .frame(width: 168)
                     }
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
@@ -514,14 +510,11 @@ public struct StoryBoardQuotaDefaultsCard: View {
                             .foregroundColor(OmniTheme.textSecondary)
                     }
                     Spacer()
-                    Picker("", selection: $vaultStore.characterQuotaStepIncrement) {
-                        Text("+1").tag(1)
-                        Text("+5").tag(5)
-                        Text("+10").tag(10)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 180)
+                    OmniSegmentedPicker(
+                        selection: $vaultStore.characterQuotaStepIncrement,
+                        options: [(1, "+1"), (5, "+5"), (10, "+10")]
+                    )
+                    .frame(width: 184)
                 }
             }
         }
@@ -868,7 +861,7 @@ public struct PlannerVelocitiesSettingsCard: View {
                     Text("Speech bubbles preset shortcuts:")
                         .font(.system(size: 10.5))
                         .foregroundColor(OmniTheme.textMuted)
-                    ForEach([10.0, 15.0, 20.0, 30.0], id: \.self) { rate in
+                    ForEach([15.0, 20.0, 25.0, 30.0], id: \.self) { rate in
                         let active = abs(bubblesRate - rate) < 0.05
                         Button("1d / \(Int(rate))p (\(Int(rate))/day)") {
                             vaultStore.publishPlannerSettings.speechBubblesPagesPerDay = rate
@@ -897,27 +890,40 @@ public struct PlannerScheduleBufferSettingsCard: View {
 
     public var body: some View {
         let activeWeekdays = vaultStore.publishPlannerSettings.workingWeekdays
+        let uploadLead = vaultStore.publishPlannerSettings.uploadLeadCalendarDays
+        let finishLead = vaultStore.publishPlannerSettings.finishBeforeUploadCalendarDays
 
-        OmniSettingsCard(title: "FIXED BUFFERS, WORKING WEEKDAYS & CONTINGENCY", icon: .checklist) {
+        OmniSettingsCard(title: "DATE-CHAIN BUFFERS, WORKING WEEKDAYS & CONTINGENCY", icon: .checklist) {
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
+                    stepperCell(
+                        label: "Upload Lead before Publishing",
+                        valueText: "\(uploadLead) calendar day\(uploadLead == 1 ? "" : "s") before",
+                        value: Binding(
+                            get: { vaultStore.publishPlannerSettings.uploadLeadCalendarDays },
+                            set: { vaultStore.publishPlannerSettings.uploadLeadCalendarDays = PublishPlannerSettings.clampCalendarLeadDays($0, maxDays: 60) }
+                        ),
+                        range: 0...60,
+                        step: 1
+                    )
+
+                    stepperCell(
+                        label: "Finish Date before Upload",
+                        valueText: "\(finishLead) calendar day\(finishLead == 1 ? "" : "s") before",
+                        value: Binding(
+                            get: { vaultStore.publishPlannerSettings.finishBeforeUploadCalendarDays },
+                            set: { vaultStore.publishPlannerSettings.finishBeforeUploadCalendarDays = PublishPlannerSettings.clampCalendarLeadDays($0, maxDays: 30) }
+                        ),
+                        range: 0...30,
+                        step: 1
+                    )
+
                     doubleStepperCell(
-                        label: "Cover & Proofreading Block",
+                        label: "Optional Cover & Proof Block",
                         valueText: "\(PublishPlannerEngine.formatNumber(vaultStore.publishPlannerSettings.coverAndProofreadingDays)) workdays",
                         value: Binding(
                             get: { vaultStore.publishPlannerSettings.coverAndProofreadingDays },
                             set: { vaultStore.publishPlannerSettings.coverAndProofreadingDays = PublishPlannerSettings.clampDays($0) }
-                        ),
-                        range: 0.0...60.0,
-                        step: 0.5
-                    )
-
-                    doubleStepperCell(
-                        label: "Print Upload & Proof Lead Time",
-                        valueText: "\(PublishPlannerEngine.formatNumber(vaultStore.publishPlannerSettings.printUploadBufferDays)) workdays",
-                        value: Binding(
-                            get: { vaultStore.publishPlannerSettings.printUploadBufferDays },
-                            set: { vaultStore.publishPlannerSettings.printUploadBufferDays = PublishPlannerSettings.clampDays($0) }
                         ),
                         range: 0.0...60.0,
                         step: 0.5
@@ -1014,8 +1020,7 @@ public struct PlannerRiskAndPrintUnitSettingsCard: View {
 
                     Spacer()
 
-                    Stepper(
-                        "",
+                    OmniStepper(
                         value: Binding(
                             get: { vaultStore.publishPlannerSettings.onTrackBufferDays },
                             set: { vaultStore.publishPlannerSettings.onTrackBufferDays = PublishPlannerSettings.clampDays($0) }
@@ -1023,7 +1028,6 @@ public struct PlannerRiskAndPrintUnitSettingsCard: View {
                         in: 0.0...60.0,
                         step: 1.0
                     )
-                    .labelsHidden()
 
                     Text("\(PublishPlannerEngine.formatNumber(onTrackDays))d")
                         .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -1038,13 +1042,10 @@ public struct PlannerRiskAndPrintUnitSettingsCard: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(OmniTheme.textPrimary)
 
-                    Picker("", selection: $vaultStore.publishPlannerSettings.defaultPrintUnit) {
-                        ForEach(PrintMeasurementUnit.allCases) { unit in
-                            Text(unit.displayName).tag(unit)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    OmniSegmentedPicker(
+                        selection: $vaultStore.publishPlannerSettings.defaultPrintUnit,
+                        options: PrintMeasurementUnit.allCases.map { ($0, $0.displayName) }
+                    )
                     .frame(maxWidth: 320)
                 }
             }
@@ -1071,8 +1072,7 @@ private func stepperCell(
                 .foregroundColor(OmniTheme.highlight)
         }
         Spacer()
-        Stepper("", value: value, in: range, step: step)
-            .labelsHidden()
+        OmniStepper(value: value, in: range, step: step)
     }
     .padding(10)
     .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
@@ -1096,8 +1096,7 @@ private func doubleStepperCell(
                 .foregroundColor(OmniTheme.highlight)
         }
         Spacer()
-        Stepper("", value: value, in: range, step: step)
-            .labelsHidden()
+        OmniStepper(value: value, in: range, step: step)
     }
     .padding(10)
     .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))

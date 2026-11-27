@@ -146,15 +146,8 @@ public struct StoryOverviewQuotasView: View {
                             .foregroundColor(OmniTheme.textPrimary)
                     }
 
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                            Capsule()
-                                .fill(accent)
-                                .frame(width: max(ratio > 0 ? 4 : 0, geo.size.width * CGFloat(ratio)))
-                        }
-                    }
-                    .frame(width: 240, height: 6)
+                    OmniProgressBar(progress: ratio, height: 6)
+                        .frame(width: 240)
                 }
             }
         }
@@ -420,15 +413,8 @@ public struct StoryOverviewQuotasView: View {
 
             // Progress Bar + Count
             HStack(spacing: 8) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                        Capsule()
-                            .fill(statusColor)
-                            .frame(width: max(ratio > 0 ? 4 : 0, geo.size.width * CGFloat(ratio)))
-                    }
-                }
-                .frame(width: 96, height: 6)
+                OmniProgressBar(progress: ratio, height: 6)
+                    .frame(width: 96)
 
                 Text("\(item.placedCount)/\(item.requiredCount)")
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
@@ -648,13 +634,13 @@ public struct StoryQuotaEditorModalView: View {
                             Text("SCOPE")
                                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                                 .foregroundColor(OmniTheme.textMuted)
-                            Picker("", selection: $selectedChapterId) {
-                                Text("Whole Story (All Chapters)").tag(Optional<String>.none)
-                                ForEach(Array(vaultStore.storyChapters.enumerated()), id: \.element.id) { idx, ch in
-                                    Text(String(format: "Ch %02d · %@", idx + 1, ch.title)).tag(Optional(ch.id))
-                                }
-                            }
-                            .labelsHidden()
+                            OmniDropdownMenu(
+                                selection: $selectedChapterId,
+                                options: [OmniDropdownOption<String?>(nil, label: "Whole Story (All Chapters)")]
+                                    + vaultStore.storyChapters.enumerated().map { idx, ch in
+                                        OmniDropdownOption<String?>(ch.id, label: String(format: "Ch %02d · %@", idx + 1, ch.title))
+                                    }
+                            )
                             .disabled(isEditing)
                         }
 
@@ -662,13 +648,13 @@ public struct StoryQuotaEditorModalView: View {
                             Text("CHARACTER (OPTIONAL)")
                                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                                 .foregroundColor(OmniTheme.textMuted)
-                            Picker("", selection: $selectedCharacterId) {
-                                Text("Any Character / Tag Only").tag(Optional<String>.none)
-                                ForEach(vaultStore.characters) { ch in
-                                    Text(ch.name).tag(Optional(ch.id))
-                                }
-                            }
-                            .labelsHidden()
+                            OmniDropdownMenu(
+                                selection: $selectedCharacterId,
+                                options: [OmniDropdownOption<String?>(nil, label: "Any Character / Tag Only")]
+                                    + vaultStore.characters.map { ch in
+                                        OmniDropdownOption<String?>(ch.id, label: ch.name)
+                                    }
+                            )
                             .disabled(isEditing)
                         }
                     }

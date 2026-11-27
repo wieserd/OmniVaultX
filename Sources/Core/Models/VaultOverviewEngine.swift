@@ -1303,6 +1303,7 @@ public enum VaultOverviewEngine {
         let useDaily = (maxTs - minTs) <= 45.0 * 86400.0
         let calendar = Calendar.current
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = useDaily ? "MMM d" : "MMM ''yy"
 
         struct Acc {
@@ -1350,7 +1351,7 @@ public enum VaultOverviewEngine {
         analytics: VaultComprehensiveAnalytics
     ) -> String {
         let fmtSize: (Int64) -> String = { bytes in
-            ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            OmniFormatters.fileBytes(bytes)
         }
 
         var lines: [String] = []

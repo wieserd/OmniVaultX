@@ -387,8 +387,7 @@ public struct VaultOverviewView: View {
                     .foregroundColor(OmniTheme.highlight)
             }
             Spacer()
-            Stepper("", value: value, in: range, step: step)
-                .labelsHidden()
+            OmniStepper(value: value, in: range, step: step)
         }
     }
 
@@ -409,8 +408,7 @@ public struct VaultOverviewView: View {
                     .foregroundColor(OmniTheme.highlight)
             }
             Spacer()
-            Stepper("", value: value, in: range, step: step)
-                .labelsHidden()
+            OmniStepper(value: value, in: range, step: step)
         }
     }
 

@@ -40,6 +40,14 @@ public struct ContentView: View {
                     }
                 }
                 .padding(EdgeInsets(top: 38, leading: 14, bottom: 14, trailing: 14))
+                .overlay(alignment: .top) {
+                    if !navState.isStandbyActive && vaultStore.selectedProject != nil {
+                        TitlebarStatusPillView(navState: navState, vaultStore: vaultStore)
+                            .padding(.top, 6)
+                            .padding(.horizontal, 92)
+                            .transition(.opacity)
+                    }
+                }
 
                 if navState.isProjectSwitcherOpen && !navState.isStandbyActive {
                     ProjectSwitcherDropdownView(navState: navState, vaultStore: vaultStore)
@@ -88,6 +96,12 @@ public struct ContentView: View {
                         .transition(.opacity)
                         .zIndex(170)
                 }
+
+                if let progressState = vaultStore.batchProgress, progressState.isOverlayVisible {
+                    BatchProgressOverlayView(vaultStore: vaultStore, state: progressState)
+                        .transition(.opacity)
+                        .zIndex(180)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .overlay(alignment: .bottom) {
@@ -127,6 +141,7 @@ public struct ContentView: View {
         .animation(.smooth(duration: 0.16), value: vaultStore.autoTagProposals != nil)
         .animation(.smooth(duration: 0.16), value: vaultStore.isVaultHealthModalOpen)
         .animation(.smooth(duration: 0.16), value: vaultStore.storyConflictQueue.first?.id)
+        .animation(.smooth(duration: 0.16), value: vaultStore.batchProgress?.isOverlayVisible ?? false)
         .animation(.spring(response: 0.3, dampingFraction: 0.78), value: vaultStore.toastMessage)
         .onAppear {
             loadThemeImages()
@@ -161,6 +176,7 @@ public struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniVaultXSpacePressed)) { _ in
             guard !navState.isQuickJumpOpen,
+                  vaultStore.batchProgress?.isOverlayVisible != true,
                   !vaultStore.isVaultHealthModalOpen,
                   vaultStore.autoTagProposals == nil,
                   vaultStore.batchRenameAssetsTarget == nil,
@@ -178,6 +194,7 @@ public struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniVaultXTriageHotkey)) { notification in
             guard navState.activeMode == .triage,
+                  vaultStore.batchProgress?.isOverlayVisible != true,
                   !navState.isQuickJumpOpen,
                   !vaultStore.isVaultHealthModalOpen,
                   vaultStore.autoTagProposals == nil,

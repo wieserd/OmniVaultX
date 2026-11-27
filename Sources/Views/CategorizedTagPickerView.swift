@@ -146,13 +146,12 @@ public struct CategorizedTagPickerView: View {
                             submitCustomTag(onCreateCustomTag)
                         }
 
-                    Picker("", selection: $newTagCategory) {
-                        ForEach(TagTaxonomy.categories) { cat in
-                            Text(cat.displayName).tag(cat.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 135)
+                    OmniDropdownMenu(
+                        selection: $newTagCategory,
+                        options: TagTaxonomy.categories.map { ($0.id, $0.displayName) },
+                        fontSize: 11
+                    )
+                    .frame(width: 145)
 
                     Button("Create") {
                         submitCustomTag(onCreateCustomTag)
@@ -222,7 +221,7 @@ public struct CategorizedTagPickerView: View {
                     Spacer()
 
                     if activeCount > 0 {
-                        Text("\(activeCount) aktiv")
+                        Text("\(activeCount) active")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundColor(.white)
                             .padding(.horizontal, 6)

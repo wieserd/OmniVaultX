@@ -7,8 +7,15 @@ import PDFKit
 
 public struct PublishPlannerEngine: Sendable {
 
-    /// Counts working weekdays in `[startDay, endDay)` matching `workingWeekdays`,
-    /// minus optional `plannedOffDays` (floored at 0).
+    public static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        let y = comps.year ?? 1970
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    /// Counts working weekdays in `[startDay, endDay)` (half-open).
     public static func countWorkdays(
         from startDay: Date,
         to endDay: Date,
@@ -25,16 +32,39 @@ public struct PublishPlannerEngine: Sendable {
         var count = 0
         for offset in 0..<calDays {
             guard let day = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
-            let wd = calendar.component(.weekday, from: day)
-            if validDays.contains(wd) {
+            if validDays.contains(calendar.component(.weekday, from: day)) {
                 count += 1
             }
         }
         return max(0, count - max(0, plannedOffDays))
     }
 
-    /// Projects the calendar date on which `workdaysNeeded` (+ `plannedOffDays`) working days finish,
-    /// counting starting from `startDay` (so `workdaysNeeded <= availableWorkdays` yields a date strictly before `plannedPublishDate`).
+    /// Counts working weekdays in `[startDay ... endDay]` inclusive, minus `plannedOffDays` (floored at 0).
+    public static func countWorkdaysInclusive(
+        from startDay: Date,
+        to endDay: Date,
+        workingWeekdays: Set<Int>,
+        plannedOffDays: Int = 0,
+        calendar: Calendar = .current
+    ) -> Int {
+        let validDays = PublishPlannerSettings.sanitizeWeekdays(workingWeekdays)
+        let start = calendar.startOfDay(for: startDay)
+        let end = calendar.startOfDay(for: endDay)
+        let calDays = calendar.dateComponents([.day], from: start, to: end).day ?? 0
+        guard calDays >= 0 else { return 0 }
+
+        var count = 0
+        for offset in 0...calDays {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
+            if validDays.contains(calendar.component(.weekday, from: day)) {
+                count += 1
+            }
+        }
+        return max(0, count - max(0, plannedOffDays))
+    }
+
+    /// Returns the calendar date on which `workdaysNeeded` (+ `plannedOffDays`) working days finish,
+    /// counting `[startDay ... projected]` inclusive.
     public static func projectedFinishDate(
         from startDay: Date,
         workdaysNeeded: Double,
@@ -42,27 +72,85 @@ public struct PublishPlannerEngine: Sendable {
         workingWeekdays: Set<Int>,
         calendar: Calendar = .current
     ) -> Date {
+        let wholeNeeded = Int(ceil(max(0.0, workdaysNeeded)))
+        return addWorkdaysInclusive(
+            from: startDay,
+            workdays: wholeNeeded,
+            plannedOffDays: plannedOffDays,
+            workingWeekdays: workingWeekdays,
+            calendar: calendar
+        )
+    }
+
+    public static func addWorkdaysInclusive(
+        from startDay: Date,
+        workdays: Int,
+        plannedOffDays: Int = 0,
+        workingWeekdays: Set<Int>,
+        calendar: Calendar = .current
+    ) -> Date {
         let validDays = PublishPlannerSettings.sanitizeWeekdays(workingWeekdays)
         let start = calendar.startOfDay(for: startDay)
-        let wholeNeeded = Int(ceil(max(0.0, workdaysNeeded))) + max(0, plannedOffDays)
-        guard wholeNeeded > 0 else { return start }
+        let total = max(0, workdays) + max(0, plannedOffDays)
+        guard total > 0 else { return start }
 
         var counted = 0
         var offset = 0
-        let maxSearchDays = 36500 // 100-year safety guard
+        let maxSearchDays = 36500
         while offset < maxSearchDays {
-            if let candidate = calendar.date(byAdding: .day, value: offset, to: start) {
-                let wd = calendar.component(.weekday, from: candidate)
-                if validDays.contains(wd) {
-                    counted += 1
-                    if counted >= wholeNeeded {
-                        return candidate
-                    }
+            if let candidate = calendar.date(byAdding: .day, value: offset, to: start),
+               validDays.contains(calendar.component(.weekday, from: candidate)) {
+                counted += 1
+                if counted >= total {
+                    return candidate
                 }
             }
             offset += 1
         }
         return calendar.date(byAdding: .day, value: maxSearchDays, to: start) ?? start
+    }
+
+    /// Finds the start date such that `[startDate ... endDay]` inclusive contains `workdays` working days.
+    public static func subtractWorkdaysInclusive(
+        endingOn endDay: Date,
+        workdays: Int,
+        workingWeekdays: Set<Int>,
+        calendar: Calendar = .current
+    ) -> Date {
+        let validDays = PublishPlannerSettings.sanitizeWeekdays(workingWeekdays)
+        let end = calendar.startOfDay(for: endDay)
+        let needed = max(1, workdays)
+
+        var counted = 0
+        var offset = 0
+        let maxSearchDays = 36500
+        while offset < maxSearchDays {
+            if let candidate = calendar.date(byAdding: .day, value: -offset, to: end),
+               validDays.contains(calendar.component(.weekday, from: candidate)) {
+                counted += 1
+                if counted >= needed {
+                    return candidate
+                }
+            }
+            offset += 1
+        }
+        return end
+    }
+
+    public static func previousWorkday(
+        before date: Date,
+        workingWeekdays: Set<Int>,
+        calendar: Calendar = .current
+    ) -> Date {
+        let validDays = PublishPlannerSettings.sanitizeWeekdays(workingWeekdays)
+        let anchor = calendar.startOfDay(for: date)
+        for offset in 1...30 {
+            if let candidate = calendar.date(byAdding: .day, value: -offset, to: anchor),
+               validDays.contains(calendar.component(.weekday, from: candidate)) {
+                return candidate
+            }
+        }
+        return calendar.date(byAdding: .day, value: -1, to: anchor) ?? anchor
     }
 
     public static func resolveEffectiveRates(
@@ -98,6 +186,8 @@ public struct PublishPlannerEngine: Sendable {
             missingArtPagesPerDay: missingRate,
             unfinishedArtPagesPerDay: unfinishedRate,
             speechBubblesPagesPerDay: bubblesRate,
+            uploadLeadCalendarDays: PublishPlannerSettings.clampCalendarLeadDays(settings.uploadLeadCalendarDays, maxDays: 60),
+            finishBeforeUploadCalendarDays: PublishPlannerSettings.clampCalendarLeadDays(settings.finishBeforeUploadCalendarDays, maxDays: 30),
             coverAndProofreadingDays: coverDays,
             printUploadBufferDays: bufferDays,
             contingencyPercent: contingencyPct,
@@ -108,12 +198,13 @@ public struct PublishPlannerEngine: Sendable {
     }
 
     public static func formatPagesPerDay(_ rate: Double) -> String {
-        let rateText = formatNumber(rate)
-        let daysPer15 = 15.0 / max(0.5, rate)
-        if abs(rate - 15.0) < 0.05 {
-            return "\(rateText)/day (1d / 15p)"
+        let cleanRate = max(0.5, rate)
+        let rateText = formatNumber(cleanRate)
+        if cleanRate >= 1.0 {
+            return "\(rateText)/day (1d / \(rateText)p)"
         }
-        return "\(rateText)/day (\(formatNumber(daysPer15))d / 15p)"
+        let daysPerPage = 1.0 / cleanRate
+        return "\(rateText)/day (\(formatNumber(daysPerPage))d / 1p)"
     }
 
     public static func formatNumber(_ value: Double) -> String {
@@ -129,6 +220,7 @@ public struct PublishPlannerEngine: Sendable {
         preFlight: PreFlightReport,
         storyQuotaReport: StoryQuotaReport,
         assets: [VaultAsset],
+        activityLogs: [ProductionActivityEntry] = [],
         printSpec: PrintSpecReport? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -147,6 +239,7 @@ public struct PublishPlannerEngine: Sendable {
         let unfinishedArtPages = preFlight.unfinishedCount
         let missingArtPages = max(0, effectiveTargetPages - placedPages)
         let unplacedReadyHint = assets.filter { !$0.isInStory && $0.isFinished }.count
+        let placedAssetIds = Set(assets.filter(\.isInStory).map(\.id))
 
         // Per-chapter lettering & milestone computation
         var chapterSumPagesForLettering = 0
@@ -214,20 +307,57 @@ public struct PublishPlannerEngine: Sendable {
             ))
         }
 
-        // Any target pages above chapter target sums still require speech bubbles / layout
         let extraUnassignedTargetPages = max(0, effectiveTargetPages - chapterSumPagesForLettering)
         let totalRemainingLetteringPages = chapterRemainingLetteringTotal + extraUnassignedTargetPages
 
-        // 5 Stages + Contingency
+        // Date Chain: Publishing Date -> Upload Date -> Finish Date -> Workdays Until Finish
+        let startDay = calendar.startOfDay(for: now)
+        let plannedPublishDate = plan.plannedPublishDate.map { calendar.startOfDay(for: $0) }
+        let uploadDate = plannedPublishDate.flatMap {
+            calendar.date(byAdding: .day, value: -rates.uploadLeadCalendarDays, to: $0)
+        }
+        let finishDate = uploadDate.flatMap {
+            calendar.date(byAdding: .day, value: -rates.finishBeforeUploadCalendarDays, to: $0)
+        }
+
+        let calDaysLeft = plannedPublishDate.flatMap {
+            calendar.dateComponents([.day], from: startDay, to: $0).day
+        }
+        let calDaysUntilFinish = finishDate.flatMap {
+            calendar.dateComponents([.day], from: startDay, to: $0).day
+        }
+        let workdaysUntilFinish = finishDate.map {
+            countWorkdaysInclusive(
+                from: startDay,
+                to: $0,
+                workingWeekdays: rates.workingWeekdays,
+                plannedOffDays: rates.plannedOffDays,
+                calendar: calendar
+            )
+        }
+
+        // Stages & Workdays
         let missingArtDays = Double(missingArtPages) / rates.missingArtPagesPerDay
         let unfinishedArtDays = Double(unfinishedArtPages) / rates.unfinishedArtPagesPerDay
         let speechBubblesDays = Double(totalRemainingLetteringPages) / rates.speechBubblesPagesPerDay
         let coverDays = plan.isCoverAndProofreadingDone ? 0.0 : rates.coverAndProofreadingDays
-        let bufferStageDays = plan.isPrintUploadBufferDone ? 0.0 : rates.printUploadBufferDays
+        let extraUploadWorkdays = plan.printUploadBufferDaysOverride.map {
+            plan.isPrintUploadBufferDone ? 0.0 : PublishPlannerSettings.clampDays($0)
+        } ?? 0.0
 
-        let rawWorkdaysNeeded = missingArtDays + unfinishedArtDays + speechBubblesDays + coverDays + bufferStageDays
+        let rawWorkdaysNeeded = missingArtDays + unfinishedArtDays + speechBubblesDays + coverDays + extraUploadWorkdays
         let contingencyDays = rawWorkdaysNeeded * (rates.contingencyPercent / 100.0)
         let totalWorkdaysNeeded = rawWorkdaysNeeded + contingencyDays
+
+        let artProgressRatio: Double = effectiveTargetPages == 0
+            ? (placedPages == 0 ? 0.0 : 1.0)
+            : Double(placedPages) / Double(effectiveTargetPages)
+        let finishProgressRatio: Double = placedPages == 0
+            ? (missingArtPages == 0 ? 1.0 : 0.0)
+            : Double(readyArtPages) / Double(placedPages)
+        let bubblesProgressRatio: Double = effectiveTargetPages == 0
+            ? (totalRemainingLetteringPages == 0 ? 1.0 : 0.0)
+            : Double(chapterLetteredPagesTotal) / Double(effectiveTargetPages)
 
         let stages: [PublishPlannerStageEstimate] = [
             PublishPlannerStageEstimate(
@@ -236,9 +366,10 @@ public struct PublishPlannerEngine: Sendable {
                 subtitle: "\(missingArtPages) page\(missingArtPages == 1 ? "" : "s") still needed in Story (\(readyArtPages) ready placed / \(effectiveTargetPages) target)",
                 unitSummary: "\(missingArtPages)p",
                 workdays: missingArtDays,
+                completionRatio: artProgressRatio,
                 isComplete: missingArtPages == 0,
                 isToggleable: false,
-                rateSummary: "\(formatNumber(rates.missingArtPagesPerDay)) p/day"
+                rateSummary: formatPagesPerDay(rates.missingArtPagesPerDay)
             ),
             PublishPlannerStageEstimate(
                 id: .unfinishedArt,
@@ -246,9 +377,10 @@ public struct PublishPlannerEngine: Sendable {
                 subtitle: "\(unfinishedArtPages) placed page\(unfinishedArtPages == 1 ? "" : "s") not marked Finished ✓ yet",
                 unitSummary: "\(unfinishedArtPages)p",
                 workdays: unfinishedArtDays,
+                completionRatio: finishProgressRatio,
                 isComplete: unfinishedArtPages == 0,
                 isToggleable: false,
-                rateSummary: "\(formatNumber(rates.unfinishedArtPagesPerDay)) p/day"
+                rateSummary: formatPagesPerDay(rates.unfinishedArtPagesPerDay)
             ),
             PublishPlannerStageEstimate(
                 id: .speechBubbles,
@@ -256,6 +388,7 @@ public struct PublishPlannerEngine: Sendable {
                 subtitle: "\(totalRemainingLetteringPages) page\(totalRemainingLetteringPages == 1 ? "" : "s") remaining to letter & lay out",
                 unitSummary: "\(totalRemainingLetteringPages)p",
                 workdays: speechBubblesDays,
+                completionRatio: bubblesProgressRatio,
                 isComplete: totalRemainingLetteringPages == 0,
                 isToggleable: false,
                 rateSummary: formatPagesPerDay(rates.speechBubblesPagesPerDay)
@@ -263,29 +396,21 @@ public struct PublishPlannerEngine: Sendable {
             PublishPlannerStageEstimate(
                 id: .coverProofreading,
                 title: "4. Cover Design & Proofreading",
-                subtitle: plan.isCoverAndProofreadingDone ? "Marked Done ✓ for this project" : "Fixed block before final print upload",
+                subtitle: plan.isCoverAndProofreadingDone ? "Marked Done ✓ for this project" : "Optional fixed block before Finish Date",
                 unitSummary: plan.isCoverAndProofreadingDone ? "Done ✓" : "\(formatNumber(coverDays))d",
                 workdays: coverDays,
+                completionRatio: (plan.isCoverAndProofreadingDone || coverDays == 0) ? 1.0 : 0.0,
                 isComplete: plan.isCoverAndProofreadingDone || coverDays == 0,
-                isToggleable: true,
-                rateSummary: "Fixed"
-            ),
-            PublishPlannerStageEstimate(
-                id: .printUploadBuffer,
-                title: "5. Print Upload & Proof Buffer",
-                subtitle: plan.isPrintUploadBufferDone ? "Marked Done ✓ for this project" : "Retailer review, physical proof & upload lead time",
-                unitSummary: plan.isPrintUploadBufferDone ? "Done ✓" : "\(formatNumber(bufferStageDays))d",
-                workdays: bufferStageDays,
-                isComplete: plan.isPrintUploadBufferDone || bufferStageDays == 0,
                 isToggleable: true,
                 rateSummary: "Fixed"
             ),
             PublishPlannerStageEstimate(
                 id: .contingency,
                 title: "Contingency Padding",
-                subtitle: "\(formatNumber(rates.contingencyPercent))% safety margin across remaining work",
+                subtitle: "\(formatNumber(rates.contingencyPercent))% safety margin across production work",
                 unitSummary: "+\(formatNumber(rates.contingencyPercent))%",
                 workdays: contingencyDays,
+                completionRatio: (rawWorkdaysNeeded == 0 || contingencyDays == 0) ? 1.0 : 0.0,
                 isComplete: rawWorkdaysNeeded == 0 || contingencyDays == 0,
                 isToggleable: false,
                 rateSummary: "Safety %"
@@ -293,7 +418,6 @@ public struct PublishPlannerEngine: Sendable {
         ]
 
         // Milestones
-        let startDay = calendar.startOfDay(for: now)
         let milestones: [ChapterMilestoneEstimate] = rawChapterCalcs.map { calc in
             cumulativeChapterDays += calc.chapterWorkdays * contingencyMultiplier
             let date = calc.isComplete
@@ -331,24 +455,11 @@ public struct PublishPlannerEngine: Sendable {
             calendar: calendar
         )
 
-        let plannedDate = plan.plannedPublishDate.map { calendar.startOfDay(for: $0) }
-        let calDaysLeft: Int?
-        let availableWorkdays: Int?
         let bufferWorkdays: Double?
         let status: PublishRunwayStatus
 
-        if let plannedDate {
-            let diff = calendar.dateComponents([.day], from: startDay, to: plannedDate).day ?? 0
-            calDaysLeft = diff
-            let avail = countWorkdays(
-                from: startDay,
-                to: plannedDate,
-                workingWeekdays: rates.workingWeekdays,
-                plannedOffDays: rates.plannedOffDays,
-                calendar: calendar
-            )
-            availableWorkdays = avail
-            let buf = Double(avail) - totalWorkdaysNeeded
+        if let availFinish = workdaysUntilFinish {
+            let buf = Double(availFinish) - totalWorkdaysNeeded
             bufferWorkdays = buf
             if totalWorkdaysNeeded <= 0.0001 {
                 status = .complete
@@ -360,11 +471,31 @@ public struct PublishPlannerEngine: Sendable {
                 status = .tight
             }
         } else {
-            calDaysLeft = nil
-            availableWorkdays = nil
             bufferWorkdays = nil
             status = (totalWorkdaysNeeded <= 0.0001 && effectiveTargetPages > 0) ? .complete : .noDateSet
         }
+
+        // Daily Workload (SOLL/IST Today) + Blocker + Dependency + Gantt
+        let dailyAndGantt = buildDailyAndGantt(
+            startDay: startDay,
+            finishDate: finishDate,
+            uploadDate: uploadDate,
+            plannedPublishDate: plannedPublishDate,
+            workdaysUntilFinish: workdaysUntilFinish,
+            missingArtPages: missingArtPages,
+            unfinishedArtPages: unfinishedArtPages,
+            readyArtPages: readyArtPages,
+            chapterLetteredPagesTotal: chapterLetteredPagesTotal,
+            totalRemainingLetteringPages: totalRemainingLetteringPages,
+            missingArtDays: missingArtDays,
+            unfinishedArtDays: unfinishedArtDays,
+            speechBubblesDays: speechBubblesDays,
+            coverDays: coverDays,
+            rates: rates,
+            activityLogs: activityLogs,
+            placedAssetIds: placedAssetIds,
+            calendar: calendar
+        )
 
         // Launch Readiness Checklist
         let quotaPass = storyQuotaReport.isEmpty || storyQuotaReport.missingQuotas == 0
@@ -451,11 +582,12 @@ public struct PublishPlannerEngine: Sendable {
             remainingLetteringPages: totalRemainingLetteringPages,
             rawWorkdaysNeeded: rawWorkdaysNeeded,
             totalWorkdaysNeeded: totalWorkdaysNeeded,
-            availableWorkdays: availableWorkdays,
+            availableWorkdays: workdaysUntilFinish,
             bufferWorkdays: bufferWorkdays,
-            coverAndUploadDays: coverDays + bufferStageDays,
+            coverDays: coverDays,
             contingencyMultiplier: contingencyMultiplier,
-            plannedPublishDate: plannedDate,
+            plannedPublishDate: plannedPublishDate,
+            finishDate: finishDate,
             projectedFinishDate: projectedFinish,
             startDay: startDay,
             rates: rates,
@@ -475,18 +607,383 @@ public struct PublishPlannerEngine: Sendable {
             rawWorkdaysNeeded: rawWorkdaysNeeded,
             contingencyWorkdays: contingencyDays,
             totalWorkdaysNeeded: totalWorkdaysNeeded,
-            plannedPublishDate: plannedDate,
+            plannedPublishDate: plannedPublishDate,
+            uploadDate: uploadDate,
+            finishDate: finishDate,
             calendarDaysLeft: calDaysLeft,
-            availableWorkdays: availableWorkdays,
+            calendarDaysUntilFinish: calDaysUntilFinish,
+            workdaysUntilFinish: workdaysUntilFinish,
+            availableWorkdays: workdaysUntilFinish,
             bufferWorkdays: bufferWorkdays,
             projectedFinishDate: projectedFinish,
             status: status,
+            dailyWorkload: dailyAndGantt.daily,
+            ganttTracks: dailyAndGantt.tracks,
+            ganttSpanEndDate: dailyAndGantt.spanEndDate,
             stages: stages,
             chapterMilestones: milestones,
             readinessItems: readinessItems,
             paceAdvice: advice,
             effectiveRates: rates
         )
+    }
+
+    // MARK: - Daily SOLL/IST, Blocker, Dependency & Gantt Builder
+
+    private static func buildDailyAndGantt(
+        startDay: Date,
+        finishDate: Date?,
+        uploadDate: Date?,
+        plannedPublishDate: Date?,
+        workdaysUntilFinish: Int?,
+        missingArtPages: Int,
+        unfinishedArtPages: Int,
+        readyArtPages: Int,
+        chapterLetteredPagesTotal: Int,
+        totalRemainingLetteringPages: Int,
+        missingArtDays: Double,
+        unfinishedArtDays: Double,
+        speechBubblesDays: Double,
+        coverDays: Double,
+        rates: EffectivePlannerRates,
+        activityLogs: [ProductionActivityEntry],
+        placedAssetIds: Set<String>,
+        calendar: Calendar
+    ) -> (daily: DailyWorkloadReport, tracks: [ScheduleGanttTrack], spanEndDate: Date) {
+        let todayKey = dayKey(for: startDay, calendar: calendar)
+
+        // Aggregate daily IST logs
+        var artByDay: [String: Int] = [:]
+        var bubblesByDay: [String: Int] = [:]
+        for entry in activityLogs {
+            switch entry.activityType {
+            case .artReady:
+                if entry.assetId == nil || placedAssetIds.contains(entry.assetId!) {
+                    artByDay[entry.dayKey, default: 0] += entry.delta
+                }
+            case .speechBubbles:
+                bubblesByDay[entry.dayKey, default: 0] += entry.delta
+            }
+        }
+
+        let artIstToday = max(0, artByDay[todayKey] ?? 0)
+        let bubblesIstToday = max(0, bubblesByDay[todayKey] ?? 0)
+
+        var recentSevenDays: [DailyProductionSummary] = []
+        recentSevenDays.reserveCapacity(7)
+        for offset in stride(from: -6, through: 0, by: 1) {
+            let d = calendar.date(byAdding: .day, value: offset, to: startDay) ?? startDay
+            let k = dayKey(for: d, calendar: calendar)
+            recentSevenDays.append(
+                DailyProductionSummary(
+                    dayKey: k,
+                    date: d,
+                    artReadyCount: max(0, artByDay[k] ?? 0),
+                    speechBubblesCount: max(0, bubblesByDay[k] ?? 0)
+                )
+            )
+        }
+
+        let remainingArtTotal = missingArtPages + unfinishedArtPages
+        let artCapacityDays = missingArtDays + unfinishedArtDays
+        let artWholeDays = Int(ceil(artCapacityDays))
+        let bubblesWholeDays = Int(ceil(speechBubblesDays))
+        let coverWholeDays = Int(ceil(coverDays))
+        let readyArtAvailableForBubbles = max(0, readyArtPages - chapterLetteredPagesTotal)
+
+        let artSollToday: Int
+        let artRequiredPerWorkday: Double
+        let artDeadlineDate: Date?
+        let bubblesSollToday: Int
+        let bubblesRequiredPerWorkday: Double
+        let idealBubblesStartDate: Date?
+        let effectiveBubblesStartDate: Date?
+        let workdaysUntilBubblesStart: Int?
+        let mustStartBubblesNow: Bool
+        let isEarlyBubblesStartForced: Bool
+        let earlyStartReason: String?
+
+        let bubblesEndTarget: Date
+        if let finishDate {
+            let prodWorkdays = max(0, (workdaysUntilFinish ?? 0) - coverWholeDays)
+            if coverWholeDays > 0 {
+                let coverStart = subtractWorkdaysInclusive(
+                    endingOn: finishDate,
+                    workdays: coverWholeDays,
+                    workingWeekdays: rates.workingWeekdays,
+                    calendar: calendar
+                )
+                bubblesEndTarget = previousWorkday(before: coverStart, workingWeekdays: rates.workingWeekdays, calendar: calendar)
+            } else {
+                bubblesEndTarget = finishDate
+            }
+
+            if totalRemainingLetteringPages > 0 {
+                let idealStart = subtractWorkdaysInclusive(
+                    endingOn: bubblesEndTarget,
+                    workdays: max(1, bubblesWholeDays),
+                    workingWeekdays: rates.workingWeekdays,
+                    calendar: calendar
+                )
+                idealBubblesStartDate = idealStart
+                let artWindowWorkdays = max(0, prodWorkdays - bubblesWholeDays)
+                artDeadlineDate = previousWorkday(before: idealStart, workingWeekdays: rates.workingWeekdays, calendar: calendar)
+
+                let artDaysBudget = max(1, artWindowWorkdays > 0 ? artWindowWorkdays : max(1, prodWorkdays))
+                artRequiredPerWorkday = Double(remainingArtTotal) / Double(artDaysBudget)
+                artSollToday = (remainingArtTotal + artIstToday) > 0
+                    ? Int(ceil(Double(remainingArtTotal + artIstToday) / Double(artDaysBudget)))
+                    : 0
+
+                let artOverflowWorkdays = max(0, artWholeDays - artWindowWorkdays)
+                if prodWorkdays <= bubblesWholeDays {
+                    mustStartBubblesNow = true
+                    isEarlyBubblesStartForced = false
+                    effectiveBubblesStartDate = startDay
+                    workdaysUntilBubblesStart = 0
+                    let daysBudget = max(1, prodWorkdays)
+                    bubblesRequiredPerWorkday = Double(totalRemainingLetteringPages) / Double(daysBudget)
+                    bubblesSollToday = Int(ceil(Double(totalRemainingLetteringPages + bubblesIstToday) / Double(daysBudget)))
+                    earlyStartReason = artWindowWorkdays == 0 && remainingArtTotal > 0
+                        ? "Remaining time until Finish Date already matches the Speech Bubbles window (\(max(0, prodWorkdays))d). Speech Bubbles must run in parallel with missing Artwork starting today."
+                        : nil
+                } else if artOverflowWorkdays > 0 {
+                    let rawShiftedStart = subtractWorkdaysInclusive(
+                        endingOn: idealStart,
+                        workdays: artOverflowWorkdays + 1,
+                        workingWeekdays: rates.workingWeekdays,
+                        calendar: calendar
+                    )
+                    let clampedStart = max(startDay, rawShiftedStart)
+                    isEarlyBubblesStartForced = true
+                    effectiveBubblesStartDate = clampedStart
+
+                    let wdUntilStart = countWorkdays(
+                        from: startDay,
+                        to: clampedStart,
+                        workingWeekdays: rates.workingWeekdays,
+                        calendar: calendar
+                    )
+                    workdaysUntilBubblesStart = wdUntilStart
+
+                    if clampedStart <= startDay {
+                        mustStartBubblesNow = true
+                        let daysBudget = max(1, prodWorkdays)
+                        bubblesRequiredPerWorkday = Double(totalRemainingLetteringPages) / Double(daysBudget)
+                        bubblesSollToday = Int(ceil(Double(totalRemainingLetteringPages + bubblesIstToday) / Double(daysBudget)))
+                        earlyStartReason = "Artwork requires ~\(formatNumber(artCapacityDays)) workdays (\(artOverflowWorkdays)d longer than the Artwork window). Start Speech Bubbles in parallel today (\(bubblesSollToday) p/day) to meet your Finish Date."
+                    } else {
+                        mustStartBubblesNow = false
+                        bubblesRequiredPerWorkday = rates.speechBubblesPagesPerDay
+                        bubblesSollToday = 0
+                        earlyStartReason = "Artwork takes \(artOverflowWorkdays) workday\(artOverflowWorkdays == 1 ? "" : "s") longer than planned serially — start Speech Bubbles early on \(OmniFormatters.shortMonthDay(clampedStart))."
+                    }
+                } else {
+                    mustStartBubblesNow = false
+                    isEarlyBubblesStartForced = false
+                    effectiveBubblesStartDate = idealStart
+                    workdaysUntilBubblesStart = countWorkdays(
+                        from: startDay,
+                        to: idealStart,
+                        workingWeekdays: rates.workingWeekdays,
+                        calendar: calendar
+                    )
+                    bubblesRequiredPerWorkday = rates.speechBubblesPagesPerDay
+                    bubblesSollToday = 0
+                    earlyStartReason = nil
+                }
+            } else {
+                idealBubblesStartDate = nil
+                effectiveBubblesStartDate = nil
+                workdaysUntilBubblesStart = nil
+                mustStartBubblesNow = false
+                isEarlyBubblesStartForced = false
+                earlyStartReason = nil
+                bubblesRequiredPerWorkday = 0.0
+                bubblesSollToday = 0
+
+                artDeadlineDate = bubblesEndTarget
+                let artBudget = max(1, prodWorkdays)
+                artRequiredPerWorkday = Double(remainingArtTotal) / Double(artBudget)
+                artSollToday = (remainingArtTotal + artIstToday) > 0
+                    ? Int(ceil(Double(remainingArtTotal + artIstToday) / Double(artBudget)))
+                    : 0
+            }
+        } else {
+            // No target date set yet — derive baseline from configured daily rates
+            bubblesEndTarget = addWorkdaysInclusive(
+                from: startDay,
+                workdays: artWholeDays + bubblesWholeDays,
+                plannedOffDays: rates.plannedOffDays,
+                workingWeekdays: rates.workingWeekdays,
+                calendar: calendar
+            )
+            let missingRate = rates.missingArtPagesPerDay
+            artRequiredPerWorkday = remainingArtTotal > 0 ? missingRate : 0
+            artSollToday = remainingArtTotal > 0 ? min(remainingArtTotal + artIstToday, Int(ceil(missingRate))) : 0
+            artDeadlineDate = remainingArtTotal > 0
+                ? addWorkdaysInclusive(from: startDay, workdays: max(1, artWholeDays), workingWeekdays: rates.workingWeekdays, calendar: calendar)
+                : startDay
+            if totalRemainingLetteringPages > 0 {
+                let idealNoDateStart = remainingArtTotal == 0
+                    ? startDay
+                    : addWorkdaysInclusive(from: startDay, workdays: artWholeDays + 1, workingWeekdays: rates.workingWeekdays, calendar: calendar)
+                idealBubblesStartDate = idealNoDateStart
+                effectiveBubblesStartDate = idealNoDateStart
+                workdaysUntilBubblesStart = remainingArtTotal == 0 ? 0 : artWholeDays
+                mustStartBubblesNow = remainingArtTotal == 0
+                isEarlyBubblesStartForced = false
+                earlyStartReason = nil
+                bubblesRequiredPerWorkday = rates.speechBubblesPagesPerDay
+                bubblesSollToday = remainingArtTotal == 0
+                    ? min(totalRemainingLetteringPages + bubblesIstToday, Int(ceil(rates.speechBubblesPagesPerDay)))
+                    : 0
+            } else {
+                idealBubblesStartDate = nil
+                effectiveBubblesStartDate = nil
+                workdaysUntilBubblesStart = nil
+                mustStartBubblesNow = false
+                isEarlyBubblesStartForced = false
+                earlyStartReason = nil
+                bubblesRequiredPerWorkday = 0.0
+                bubblesSollToday = 0
+            }
+        }
+
+        let artRemainingToday = max(0, artSollToday - artIstToday)
+        let bubblesRemainingToday = max(0, bubblesSollToday - bubblesIstToday)
+        let bubblesDoableToday = min(bubblesRemainingToday, readyArtAvailableForBubbles)
+        let bubblesBlockedToday = max(0, bubblesRemainingToday - readyArtAvailableForBubbles)
+
+        let daily = DailyWorkloadReport(
+            artSollToday: artSollToday,
+            artIstToday: artIstToday,
+            artRemainingToday: artRemainingToday,
+            artRequiredPerWorkday: artRequiredPerWorkday,
+            artDeadlineDate: artDeadlineDate,
+            bubblesSollToday: bubblesSollToday,
+            bubblesIstToday: bubblesIstToday,
+            bubblesRemainingToday: bubblesRemainingToday,
+            bubblesRequiredPerWorkday: bubblesRequiredPerWorkday,
+            readyArtAvailableForBubbles: readyArtAvailableForBubbles,
+            bubblesDoableToday: bubblesDoableToday,
+            bubblesBlockedToday: bubblesBlockedToday,
+            idealBubblesStartDate: idealBubblesStartDate,
+            effectiveBubblesStartDate: effectiveBubblesStartDate,
+            workdaysUntilBubblesStart: workdaysUntilBubblesStart,
+            mustStartBubblesNow: mustStartBubblesNow,
+            isEarlyBubblesStartForced: isEarlyBubblesStartForced,
+            earlyStartReason: earlyStartReason,
+            recentSevenDays: recentSevenDays
+        )
+
+        // Build Graphical Gantt Tracks
+        var tracks: [ScheduleGanttTrack] = []
+        let artEnd = remainingArtTotal == 0
+            ? startDay
+            : addWorkdaysInclusive(
+                from: startDay,
+                workdays: max(1, artWholeDays),
+                plannedOffDays: rates.plannedOffDays,
+                workingWeekdays: rates.workingWeekdays,
+                calendar: calendar
+            )
+        let artIsLate = artDeadlineDate.map { artEnd > $0 } ?? false
+        tracks.append(
+            ScheduleGanttTrack(
+                id: "track.artwork",
+                title: "Artwork (Missing & Unfinished)",
+                subtitle: remainingArtTotal == 0 ? "Complete ✓" : "\(remainingArtTotal)p · ~\(artWholeDays)d",
+                startDate: startDay,
+                endDate: artEnd,
+                isLate: artIsLate,
+                isParallelOverlap: false,
+                tone: .artwork
+            )
+        )
+
+        let bubblesStart = effectiveBubblesStartDate ?? artEnd
+        let bubblesDurationDays = totalRemainingLetteringPages == 0 ? 0 : max(1, bubblesWholeDays)
+        let bubblesEnd = totalRemainingLetteringPages == 0
+            ? bubblesStart
+            : addWorkdaysInclusive(
+                from: bubblesStart,
+                workdays: bubblesDurationDays,
+                workingWeekdays: rates.workingWeekdays,
+                calendar: calendar
+            )
+        let bubblesIsLate = finishDate != nil && bubblesEnd > bubblesEndTarget
+        tracks.append(
+            ScheduleGanttTrack(
+                id: "track.bubbles",
+                title: "Speech Bubbles & Layout",
+                subtitle: totalRemainingLetteringPages == 0
+                    ? "Complete ✓"
+                    : "\(totalRemainingLetteringPages)p · ~\(bubblesDurationDays)d\(isEarlyBubblesStartForced ? " (Parallel!)" : "")",
+                startDate: bubblesStart,
+                endDate: bubblesEnd,
+                isLate: bubblesIsLate,
+                isParallelOverlap: isEarlyBubblesStartForced,
+                tone: .speechBubbles
+            )
+        )
+
+        if coverWholeDays > 0 {
+            let coverStart = max(bubblesEnd, startDay)
+            let coverEnd = addWorkdaysInclusive(
+                from: coverStart,
+                workdays: coverWholeDays,
+                workingWeekdays: rates.workingWeekdays,
+                calendar: calendar
+            )
+            tracks.append(
+                ScheduleGanttTrack(
+                    id: "track.cover",
+                    title: "Cover & Proofreading",
+                    subtitle: "\(coverWholeDays)d fixed",
+                    startDate: coverStart,
+                    endDate: coverEnd,
+                    isLate: finishDate.map { coverEnd > $0 } ?? false,
+                    isParallelOverlap: false,
+                    tone: .cover
+                )
+            )
+        }
+
+        if let finishDate, let uploadDate {
+            tracks.append(
+                ScheduleGanttTrack(
+                    id: "track.pre_upload",
+                    title: "Finish → Upload Buffer",
+                    subtitle: "\(rates.finishBeforeUploadCalendarDays)d",
+                    startDate: finishDate,
+                    endDate: uploadDate,
+                    isLate: false,
+                    isParallelOverlap: false,
+                    tone: .preUpload
+                )
+            )
+        }
+
+        if let uploadDate, let plannedPublishDate {
+            tracks.append(
+                ScheduleGanttTrack(
+                    id: "track.upload_lead",
+                    title: "Upload → Publishing",
+                    subtitle: "\(rates.uploadLeadCalendarDays)d",
+                    startDate: uploadDate,
+                    endDate: plannedPublishDate,
+                    isLate: false,
+                    isParallelOverlap: false,
+                    tone: .uploadLead
+                )
+            )
+        }
+
+        let maxTrackEnd = tracks.map(\.endDate).max() ?? startDay
+        let spanEnd = max(plannedPublishDate ?? maxTrackEnd, maxTrackEnd)
+
+        return (daily, tracks, max(startDay, spanEnd))
     }
 
     private static func buildPaceAdvice(
@@ -500,9 +997,10 @@ public struct PublishPlannerEngine: Sendable {
         totalWorkdaysNeeded: Double,
         availableWorkdays: Int?,
         bufferWorkdays: Double?,
-        coverAndUploadDays: Double,
+        coverDays: Double,
         contingencyMultiplier: Double,
         plannedPublishDate: Date?,
+        finishDate: Date?,
         projectedFinishDate: Date,
         startDay: Date,
         rates: EffectivePlannerRates,
@@ -514,16 +1012,16 @@ public struct PublishPlannerEngine: Sendable {
         let bottleneckDays = bottleneck?.workdays ?? 0
 
         var options: [String] = []
-        var recommendedDate: Date? = nil
-        let pageWorkdays = max(0.0, rawWorkdaysNeeded - coverAndUploadDays)
+        var recommendedPublish: Date? = nil
+        let pageWorkdays = max(0.0, rawWorkdaysNeeded - coverDays)
 
         switch status {
         case .complete:
             return PublishPaceAdvice(
                 bottleneckStageTitle: "All Stages Complete",
                 bottleneckWorkdays: 0,
-                headline: "All planned page art, lettering, and fixed pre-release buffers are complete.",
-                options: ["Run final PDF/X-1a Merge in Pre-Flight & Merge when ready to upload."],
+                headline: "All planned Artwork, Speech Bubbles & Pre-Flight stages are complete.",
+                options: ["Run final PDF/X-1a Merge in Pre-Flight & Merge before Upload Date."],
                 recommendedPublishDate: nil
             )
 
@@ -532,10 +1030,10 @@ public struct PublishPlannerEngine: Sendable {
             return PublishPaceAdvice(
                 bottleneckStageTitle: bottleneckTitle,
                 bottleneckWorkdays: bottleneckDays,
-                headline: "Set a Planned Publication Date above to compare your \(formatNumber(totalWorkdaysNeeded))d workload against a real deadline.",
+                headline: "Set a Publishing Date above to derive your Upload Date, Finish Date & daily targets.",
                 options: [
-                    "At your current pace (\(rates.workingWeekdays.count) workdays/wk), projected completion is ~\(calDays) calendar days from today.",
-                    "Biggest workload right now: \(bottleneckTitle) (\(formatNumber(bottleneckDays)) workdays)."
+                    "At current capacity (\(rates.workingWeekdays.count) workdays/wk), projected Finish Date is ~\(calDays) calendar days from today.",
+                    "Largest remaining stage: \(bottleneckTitle) (\(formatNumber(bottleneckDays)) workdays)."
                 ],
                 recommendedPublishDate: nil
             )
@@ -543,83 +1041,80 @@ public struct PublishPlannerEngine: Sendable {
         case .behind:
             let avail = Double(availableWorkdays ?? 0)
             let deficit = abs(bufferWorkdays ?? 0)
-            let availPageBudgetRaw = (avail / max(1.0, contingencyMultiplier)) - coverAndUploadDays
+            let availPageBudgetRaw = (avail / max(1.0, contingencyMultiplier)) - coverDays
             if availPageBudgetRaw > 0.5 && pageWorkdays > 0 {
                 let speedFactor = pageWorkdays / availPageBudgetRaw
                 let reqMissing = rates.missingArtPagesPerDay * speedFactor
                 let reqBubbles = rates.speechBubblesPagesPerDay * speedFactor
                 var paceParts: [String] = []
                 if missingArtPages > 0 {
-                    paceParts.append("\(formatNumber(reqMissing)) new art p/day")
+                    paceParts.append("\(formatNumber(reqMissing)) Artwork p/day")
                 }
                 if remainingLetteringPages > 0 {
-                    paceParts.append("\(formatNumber(reqBubbles)) speech-bubble p/day")
+                    paceParts.append("\(formatNumber(reqBubbles)) Bubbles p/day")
                 }
                 if !paceParts.isEmpty {
-                    options.append("Increase page pace by \(String(format: "%.1fx", speedFactor)): \(paceParts.joined(separator: " + ")).")
+                    options.append("Increase output by \(String(format: "%.1fx", speedFactor)): \(paceParts.joined(separator: " + ")) until Finish Date.")
                 }
             } else {
-                options.append("Remaining fixed buffers (\(formatNumber(coverAndUploadDays))d) plus page work exceed remaining available workdays before launch.")
+                options.append("Remaining production (\(formatNumber(rawWorkdaysNeeded))d) exceeds remaining workdays before Finish Date.")
             }
 
-            if rates.workingWeekdays.count < 7, let plannedPublishDate {
+            if rates.workingWeekdays.count < 7, let finishDate {
                 var expandedDays = rates.workingWeekdays
                 if !expandedDays.contains(7) {
                     expandedDays.insert(7)
                 } else if !expandedDays.contains(1) {
                     expandedDays.insert(1)
                 }
-                let extraAvail = countWorkdays(
+                let extraAvail = countWorkdaysInclusive(
                     from: startDay,
-                    to: plannedPublishDate,
+                    to: finishDate,
                     workingWeekdays: expandedDays,
                     plannedOffDays: rates.plannedOffDays,
                     calendar: calendar
                 )
                 let gained = extraAvail - (availableWorkdays ?? 0)
                 if gained > 0 {
-                    options.append("Adding 1 extra working day/week frees up +\(gained) workday\(gained == 1 ? "" : "s") before launch.")
+                    options.append("Adding 1 extra working day/week frees up +\(gained) workday\(gained == 1 ? "" : "s") before Finish Date.")
                 }
             }
 
-            // Recommend next calendar day after projectedFinishDate so availableWorkdays >= totalWorkdaysNeeded
-            let suggestedLaunch = calendar.date(byAdding: .day, value: 1, to: projectedFinishDate) ?? projectedFinishDate
-            recommendedDate = suggestedLaunch
-            let shiftCal = max(1, calendar.dateComponents([.day], from: plannedPublishDate ?? startDay, to: suggestedLaunch).day ?? 1)
-            let dateStr = DateFormatter.localizedString(from: suggestedLaunch, dateStyle: .medium, timeStyle: .none)
-            options.append("Or move Planned Publication Date by +\(shiftCal) calendar days to \(dateStr).")
+            let totalLeadDays = rates.uploadLeadCalendarDays + rates.finishBeforeUploadCalendarDays
+            let suggestedPublish = calendar.date(byAdding: .day, value: totalLeadDays, to: projectedFinishDate) ?? projectedFinishDate
+            recommendedPublish = suggestedPublish
+            let shiftCal = max(1, calendar.dateComponents([.day], from: plannedPublishDate ?? startDay, to: suggestedPublish).day ?? 1)
+            let dateStr = OmniFormatters.mediumDate(suggestedPublish)
+            options.append("Or shift Publishing Date by +\(shiftCal) calendar days to \(dateStr).")
 
             return PublishPaceAdvice(
                 bottleneckStageTitle: bottleneckTitle,
                 bottleneckWorkdays: bottleneckDays,
-                headline: "Behind schedule by \(formatNumber(deficit)) workdays. Biggest bottleneck: \(bottleneckTitle) (\(formatNumber(bottleneckDays))d).",
+                headline: "Behind Finish Date by \(formatNumber(deficit)) workdays. Biggest bottleneck: \(bottleneckTitle) (\(formatNumber(bottleneckDays))d).",
                 options: options,
-                recommendedPublishDate: recommendedDate
+                recommendedPublishDate: recommendedPublish
             )
 
         case .tight:
             let buf = bufferWorkdays ?? 0
-            options.append("Keep up \(formatNumber(rates.missingArtPagesPerDay)) art p/day and \(formatNumber(rates.speechBubblesPagesPerDay)) speech-bubble p/day to preserve your \(formatNumber(buf))d safety margin.")
+            options.append("Stay on pace until Finish Date (\(formatNumber(buf))d spare vs. \(formatNumber(rates.onTrackBufferDays))d safety target).")
             options.append("Primary focus: \(bottleneckTitle) (\(formatNumber(bottleneckDays)) workdays remaining).")
-            if effectiveTargetPages == 0 {
-                options.append("Add story chapters or set a Target Page Count for chapter-accurate forecasts.")
-            }
             return PublishPaceAdvice(
                 bottleneckStageTitle: bottleneckTitle,
                 bottleneckWorkdays: bottleneckDays,
-                headline: "Tight runway with only \(formatNumber(buf)) workdays spare (target buffer: \(formatNumber(rates.onTrackBufferDays))d).",
+                headline: "Tight runway before Finish Date (\(formatNumber(buf)) workdays spare).",
                 options: options,
                 recommendedPublishDate: nil
             )
 
         case .onTrack:
             let buf = bufferWorkdays ?? 0
-            options.append("Maintain \(formatNumber(rates.missingArtPagesPerDay)) art p/day & \(formatNumber(rates.speechBubblesPagesPerDay)) speech-bubble p/day to hit launch comfortably.")
+            options.append("+\(formatNumber(buf)) spare workdays before Finish Date (plus \(rates.finishBeforeUploadCalendarDays + rates.uploadLeadCalendarDays)d Upload/Launch buffer).")
             options.append("Largest remaining stage: \(bottleneckTitle) (\(formatNumber(bottleneckDays)) workdays).")
             return PublishPaceAdvice(
                 bottleneckStageTitle: bottleneckTitle,
                 bottleneckWorkdays: bottleneckDays,
-                headline: "Healthy runway: +\(formatNumber(buf)) spare workdays above your \(formatNumber(totalWorkdaysNeeded))d remaining workload.",
+                headline: "On track: +\(formatNumber(buf)) workdays buffer before Finish Date.",
                 options: options,
                 recommendedPublishDate: nil
             )

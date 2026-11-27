@@ -18,6 +18,22 @@ public enum PrintMeasurementUnit: String, CaseIterable, Identifiable, Codable, S
     public var shortLabel: String { rawValue }
 }
 
+public enum PublishOverviewViewMode: String, CaseIterable, Identifiable, Sendable {
+    case schedule = "schedule"
+    case todayQuotas = "today_quotas"
+    case details = "details"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .schedule: return "Schedule"
+        case .todayQuotas: return "Today & Quotas"
+        case .details: return "Details & Chapters"
+        }
+    }
+}
+
 public enum PrintPageCountSource: String, CaseIterable, Identifiable, Codable, Sendable {
     case targetPages = "target_pages"
     case mergedPdfPages = "merged_pdf_pages"
@@ -35,9 +51,12 @@ public enum PrintPageCountSource: String, CaseIterable, Identifiable, Codable, S
 // MARK: - Global Publication Planner Settings (`UserDefaults`)
 
 public struct PublishPlannerSettings: Codable, Equatable, Sendable {
+    public var settingsVersion: Int
     public var missingArtPagesPerDay: Double
     public var unfinishedArtPagesPerDay: Double
     public var speechBubblesPagesPerDay: Double
+    public var uploadLeadCalendarDays: Int
+    public var finishBeforeUploadCalendarDays: Int
     public var coverAndProofreadingDays: Double
     public var printUploadBufferDays: Double
     public var workingWeekdays: Set<Int> // Foundation weekday: 1=Sun ... 7=Sat
@@ -45,34 +64,58 @@ public struct PublishPlannerSettings: Codable, Equatable, Sendable {
     public var onTrackBufferDays: Double
     public var defaultPrintUnit: PrintMeasurementUnit
 
+    private enum CodingKeys: String, CodingKey {
+        case settingsVersion
+        case missingArtPagesPerDay
+        case unfinishedArtPagesPerDay
+        case speechBubblesPagesPerDay
+        case uploadLeadCalendarDays
+        case finishBeforeUploadCalendarDays
+        case coverAndProofreadingDays
+        case printUploadBufferDays
+        case workingWeekdays
+        case contingencyPercent
+        case onTrackBufferDays
+        case defaultPrintUnit
+    }
+
     public static let defaultWorkingWeekdays: Set<Int> = [2, 3, 4, 5, 6] // Mon - Fri
 
     public static let `default` = PublishPlannerSettings(
+        settingsVersion: 2,
         missingArtPagesPerDay: 5.0,
         unfinishedArtPagesPerDay: 12.0,
-        speechBubblesPagesPerDay: 15.0,
-        coverAndProofreadingDays: 3.0,
-        printUploadBufferDays: 5.0,
+        speechBubblesPagesPerDay: 20.0,
+        uploadLeadCalendarDays: 5,
+        finishBeforeUploadCalendarDays: 1,
+        coverAndProofreadingDays: 0.0,
+        printUploadBufferDays: 0.0,
         workingWeekdays: defaultWorkingWeekdays,
-        contingencyPercent: 10.0,
+        contingencyPercent: 0.0,
         onTrackBufferDays: 5.0,
         defaultPrintUnit: .millimeters
     )
 
     public init(
+        settingsVersion: Int = 2,
         missingArtPagesPerDay: Double = 5.0,
         unfinishedArtPagesPerDay: Double = 12.0,
-        speechBubblesPagesPerDay: Double = 15.0,
-        coverAndProofreadingDays: Double = 3.0,
-        printUploadBufferDays: Double = 5.0,
+        speechBubblesPagesPerDay: Double = 20.0,
+        uploadLeadCalendarDays: Int = 5,
+        finishBeforeUploadCalendarDays: Int = 1,
+        coverAndProofreadingDays: Double = 0.0,
+        printUploadBufferDays: Double = 0.0,
         workingWeekdays: Set<Int> = defaultWorkingWeekdays,
-        contingencyPercent: Double = 10.0,
+        contingencyPercent: Double = 0.0,
         onTrackBufferDays: Double = 5.0,
         defaultPrintUnit: PrintMeasurementUnit = .millimeters
     ) {
+        self.settingsVersion = settingsVersion
         self.missingArtPagesPerDay = Self.clampRate(missingArtPagesPerDay)
         self.unfinishedArtPagesPerDay = Self.clampRate(unfinishedArtPagesPerDay)
         self.speechBubblesPagesPerDay = Self.clampRate(speechBubblesPagesPerDay)
+        self.uploadLeadCalendarDays = Self.clampCalendarLeadDays(uploadLeadCalendarDays, maxDays: 60)
+        self.finishBeforeUploadCalendarDays = Self.clampCalendarLeadDays(finishBeforeUploadCalendarDays, maxDays: 30)
         self.coverAndProofreadingDays = Self.clampDays(coverAndProofreadingDays)
         self.printUploadBufferDays = Self.clampDays(printUploadBufferDays)
         self.workingWeekdays = Self.sanitizeWeekdays(workingWeekdays)
@@ -81,10 +124,62 @@ public struct PublishPlannerSettings: Codable, Equatable, Sendable {
         self.defaultPrintUnit = defaultPrintUnit
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) ?? 1
+        let missing = try c.decodeIfPresent(Double.self, forKey: .missingArtPagesPerDay) ?? 5.0
+        let unfinished = try c.decodeIfPresent(Double.self, forKey: .unfinishedArtPagesPerDay) ?? 12.0
+        let rawBubbles = try c.decodeIfPresent(Double.self, forKey: .speechBubblesPagesPerDay) ?? 20.0
+        let weekdays = try c.decodeIfPresent(Set<Int>.self, forKey: .workingWeekdays) ?? Self.defaultWorkingWeekdays
+        let rawOnTrack = try c.decodeIfPresent(Double.self, forKey: .onTrackBufferDays) ?? 5.0
+        let unit = try c.decodeIfPresent(PrintMeasurementUnit.self, forKey: .defaultPrintUnit) ?? .millimeters
+
+        if version < 2 {
+            // Migrate legacy v1 settings to unified Date-Chain & 20p/day Speech Bubbles defaults
+            self.init(
+                settingsVersion: 2,
+                missingArtPagesPerDay: missing,
+                unfinishedArtPagesPerDay: unfinished,
+                speechBubblesPagesPerDay: abs(rawBubbles - 15.0) < 0.01 ? 20.0 : rawBubbles,
+                uploadLeadCalendarDays: 5,
+                finishBeforeUploadCalendarDays: 1,
+                coverAndProofreadingDays: 0.0,
+                printUploadBufferDays: 0.0,
+                workingWeekdays: weekdays,
+                contingencyPercent: 0.0,
+                onTrackBufferDays: rawOnTrack,
+                defaultPrintUnit: unit
+            )
+        } else {
+            let uploadLead = try c.decodeIfPresent(Int.self, forKey: .uploadLeadCalendarDays) ?? 5
+            let finishLead = try c.decodeIfPresent(Int.self, forKey: .finishBeforeUploadCalendarDays) ?? 1
+            let coverDays = try c.decodeIfPresent(Double.self, forKey: .coverAndProofreadingDays) ?? 0.0
+            let uploadWorkdays = try c.decodeIfPresent(Double.self, forKey: .printUploadBufferDays) ?? 0.0
+            let contingency = try c.decodeIfPresent(Double.self, forKey: .contingencyPercent) ?? 0.0
+            self.init(
+                settingsVersion: 2,
+                missingArtPagesPerDay: missing,
+                unfinishedArtPagesPerDay: unfinished,
+                speechBubblesPagesPerDay: rawBubbles,
+                uploadLeadCalendarDays: uploadLead,
+                finishBeforeUploadCalendarDays: finishLead,
+                coverAndProofreadingDays: coverDays,
+                printUploadBufferDays: uploadWorkdays,
+                workingWeekdays: weekdays,
+                contingencyPercent: contingency,
+                onTrackBufferDays: rawOnTrack,
+                defaultPrintUnit: unit
+            )
+        }
+    }
+
     public mutating func sanitize() {
+        settingsVersion = 2
         missingArtPagesPerDay = Self.clampRate(missingArtPagesPerDay)
         unfinishedArtPagesPerDay = Self.clampRate(unfinishedArtPagesPerDay)
         speechBubblesPagesPerDay = Self.clampRate(speechBubblesPagesPerDay)
+        uploadLeadCalendarDays = Self.clampCalendarLeadDays(uploadLeadCalendarDays, maxDays: 60)
+        finishBeforeUploadCalendarDays = Self.clampCalendarLeadDays(finishBeforeUploadCalendarDays, maxDays: 30)
         coverAndProofreadingDays = Self.clampDays(coverAndProofreadingDays)
         printUploadBufferDays = Self.clampDays(printUploadBufferDays)
         workingWeekdays = Self.sanitizeWeekdays(workingWeekdays)
@@ -102,8 +197,12 @@ public struct PublishPlannerSettings: Codable, Equatable, Sendable {
         return min(60.0, max(0.0, value))
     }
 
+    public static func clampCalendarLeadDays(_ value: Int, maxDays: Int) -> Int {
+        min(maxDays, max(0, value))
+    }
+
     public static func clampContingency(_ value: Double) -> Double {
-        guard value.isFinite else { return 10.0 }
+        guard value.isFinite else { return 0.0 }
         return min(50.0, max(0.0, value))
     }
 
@@ -531,9 +630,108 @@ public struct PublishPlannerStageEstimate: Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let unitSummary: String
     public let workdays: Double
+    public let completionRatio: Double
     public let isComplete: Bool
     public let isToggleable: Bool
     public let rateSummary: String
+}
+
+// MARK: - Daily Production Activity Log & Schedule Gantt Models
+
+public enum ProductionActivityType: String, Sendable {
+    case artReady = "art_ready"
+    case speechBubbles = "speech_bubbles"
+}
+
+public struct ProductionActivityEntry: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let projectId: String
+    public let activityType: ProductionActivityType
+    public let dayKey: String
+    public let delta: Int
+    public let assetId: String?
+    public let chapterId: String?
+    public let createdAt: Double
+
+    public init(
+        id: String = UUID().uuidString,
+        projectId: String,
+        activityType: ProductionActivityType,
+        dayKey: String,
+        delta: Int,
+        assetId: String? = nil,
+        chapterId: String? = nil,
+        createdAt: Double = Date().timeIntervalSince1970
+    ) {
+        self.id = id
+        self.projectId = projectId
+        self.activityType = activityType
+        self.dayKey = dayKey
+        self.delta = delta
+        self.assetId = assetId
+        self.chapterId = chapterId
+        self.createdAt = createdAt
+    }
+}
+
+public struct DailyProductionSummary: Identifiable, Equatable, Sendable {
+    public var id: String { dayKey }
+    public let dayKey: String
+    public let date: Date
+    public let artReadyCount: Int
+    public let speechBubblesCount: Int
+
+    public init(dayKey: String, date: Date, artReadyCount: Int, speechBubblesCount: Int) {
+        self.dayKey = dayKey
+        self.date = date
+        self.artReadyCount = artReadyCount
+        self.speechBubblesCount = speechBubblesCount
+    }
+}
+
+public enum ScheduleGanttTone: String, Sendable {
+    case artwork
+    case speechBubbles
+    case cover
+    case preUpload
+    case uploadLead
+}
+
+public struct ScheduleGanttTrack: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let startDate: Date
+    public let endDate: Date
+    public let isLate: Bool
+    public let isParallelOverlap: Bool
+    public let tone: ScheduleGanttTone
+}
+
+public struct DailyWorkloadReport: Equatable, Sendable {
+    // Artwork Today (SOLL / IST)
+    public let artSollToday: Int
+    public let artIstToday: Int
+    public let artRemainingToday: Int
+    public let artRequiredPerWorkday: Double
+    public let artDeadlineDate: Date?
+
+    // Speech Bubbles Today (SOLL / IST) & Blocker / Early-Start Analysis
+    public let bubblesSollToday: Int
+    public let bubblesIstToday: Int
+    public let bubblesRemainingToday: Int
+    public let bubblesRequiredPerWorkday: Double
+    public let readyArtAvailableForBubbles: Int
+    public let bubblesDoableToday: Int
+    public let bubblesBlockedToday: Int
+    public let idealBubblesStartDate: Date?
+    public let effectiveBubblesStartDate: Date?
+    public let workdaysUntilBubblesStart: Int?
+    public let mustStartBubblesNow: Bool
+    public let isEarlyBubblesStartForced: Bool
+    public let earlyStartReason: String?
+
+    public let recentSevenDays: [DailyProductionSummary]
 }
 
 public enum ChapterLetteringSource: String, Sendable {
@@ -582,6 +780,8 @@ public struct EffectivePlannerRates: Equatable, Sendable {
     public let missingArtPagesPerDay: Double
     public let unfinishedArtPagesPerDay: Double
     public let speechBubblesPagesPerDay: Double
+    public let uploadLeadCalendarDays: Int
+    public let finishBeforeUploadCalendarDays: Int
     public let coverAndProofreadingDays: Double
     public let printUploadBufferDays: Double
     public let contingencyPercent: Double
@@ -605,18 +805,40 @@ public struct PublishPlannerReport: Equatable, Sendable {
     public let contingencyWorkdays: Double
     public let totalWorkdaysNeeded: Double
 
+    // Date Chain: Publish -> Upload -> Finish -> Time from Today to Finish
     public let plannedPublishDate: Date?
+    public let uploadDate: Date?
+    public let finishDate: Date?
     public let calendarDaysLeft: Int?
+    public let calendarDaysUntilFinish: Int?
+    public let workdaysUntilFinish: Int?
     public let availableWorkdays: Int?
     public let bufferWorkdays: Double?
     public let projectedFinishDate: Date
     public let status: PublishRunwayStatus
+
+    public let dailyWorkload: DailyWorkloadReport
+    public let ganttTracks: [ScheduleGanttTrack]
+    public let ganttSpanEndDate: Date
 
     public let stages: [PublishPlannerStageEstimate]
     public let chapterMilestones: [ChapterMilestoneEstimate]
     public let readinessItems: [LaunchReadinessItem]
     public let paceAdvice: PublishPaceAdvice
     public let effectiveRates: EffectivePlannerRates
+
+    /// 50/50 page-based overall completion combining Ready ✓ Art pages and completed Speech Bubbles pages.
+    public var totalProgressRatio: Double {
+        guard effectiveTargetPages > 0 else { return 0.0 }
+        let readyClamped = min(effectiveTargetPages, max(0, readyArtPages))
+        let bubblesClamped = min(effectiveTargetPages, max(0, totalLetteredPages))
+        let ratio = Double(readyClamped + bubblesClamped) / Double(effectiveTargetPages * 2)
+        return min(1.0, max(0.0, ratio))
+    }
+
+    public var totalProgressPercent: Int {
+        Int((totalProgressRatio * 100.0).rounded())
+    }
 }
 
 // MARK: - Cover & Print Spec Report Models

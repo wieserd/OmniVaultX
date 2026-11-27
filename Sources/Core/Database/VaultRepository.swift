@@ -309,6 +309,17 @@ public final class VaultRepository: @unchecked Sendable {
                 exported_at REAL NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS production_activity_log (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                activity_type TEXT NOT NULL,
+                day_key TEXT NOT NULL,
+                delta INTEGER NOT NULL,
+                asset_id TEXT,
+                chapter_id TEXT,
+                created_at REAL NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_assets_original_sha ON assets(original_sha256);
             CREATE INDEX IF NOT EXISTS idx_assets_current_sha ON assets(current_sha256);
             CREATE INDEX IF NOT EXISTS idx_assets_pixel_hash ON assets(pixel_hash);
@@ -328,6 +339,7 @@ public final class VaultRepository: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS idx_story_quotas_chapter ON story_quotas(chapter_id);
             CREATE INDEX IF NOT EXISTS idx_story_quotas_character ON story_quotas(character_id);
             CREATE INDEX IF NOT EXISTS idx_publish_export_history_project ON publish_export_history(project_id);
+            CREATE INDEX IF NOT EXISTS idx_prod_activity_project_day ON production_activity_log(project_id, day_key);
         """)
         try migrateSchemaIfNeeded()
     }
@@ -440,6 +452,7 @@ public final class VaultRepository: @unchecked Sendable {
 
     public func deleteProject(id: String) throws {
         try db.transaction {
+            try db.executeUpdate(sql: "DELETE FROM production_activity_log WHERE project_id = ?;", bindings: [id])
             try db.executeUpdate(sql: "DELETE FROM publish_export_history WHERE project_id = ?;", bindings: [id])
             try db.executeUpdate(sql: "DELETE FROM project_publish_plans WHERE project_id = ?;", bindings: [id])
             try db.executeUpdate(sql: "DELETE FROM story_quotas WHERE project_id = ?;", bindings: [id])
@@ -2035,6 +2048,76 @@ public final class VaultRepository: @unchecked Sendable {
 
     public func deletePublishExportRecord(id: String) throws {
         try db.executeUpdate(sql: "DELETE FROM publish_export_history WHERE id = ?;", bindings: [id])
+    }
+
+    // MARK: - Daily Production Activity Log
+
+    public func logProductionActivity(
+        projectId: String,
+        type: ProductionActivityType,
+        delta: Int,
+        dayKey: String,
+        assetId: String? = nil,
+        chapterId: String? = nil,
+        timestamp: Double = Date().timeIntervalSince1970
+    ) throws {
+        guard delta != 0 else { return }
+        try db.executeUpdate(
+            sql: """
+            INSERT INTO production_activity_log (
+                id, project_id, activity_type, day_key, delta, asset_id, chapter_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            bindings: [
+                UUID().uuidString,
+                projectId,
+                type.rawValue,
+                dayKey,
+                delta,
+                assetId,
+                chapterId,
+                timestamp
+            ]
+        )
+    }
+
+    public func fetchProductionActivityLogs(
+        projectId: String,
+        sinceDayKey: String? = nil
+    ) throws -> [ProductionActivityEntry] {
+        let sql: String
+        let bindings: [Any?]
+        if let sinceDayKey, !sinceDayKey.isEmpty {
+            sql = """
+            SELECT id, project_id, activity_type, day_key, delta, asset_id, chapter_id, created_at
+            FROM production_activity_log
+            WHERE project_id = ? AND day_key >= ?
+            ORDER BY created_at ASC;
+            """
+            bindings = [projectId, sinceDayKey]
+        } else {
+            sql = """
+            SELECT id, project_id, activity_type, day_key, delta, asset_id, chapter_id, created_at
+            FROM production_activity_log
+            WHERE project_id = ?
+            ORDER BY created_at ASC;
+            """
+            bindings = [projectId]
+        }
+
+        return try db.query(sql: sql, bindings: bindings) { stmt in
+            let typeRaw = SQLiteDatabase.columnString(stmt, index: 2)
+            return ProductionActivityEntry(
+                id: SQLiteDatabase.columnString(stmt, index: 0),
+                projectId: SQLiteDatabase.columnString(stmt, index: 1),
+                activityType: ProductionActivityType(rawValue: typeRaw) ?? .artReady,
+                dayKey: SQLiteDatabase.columnString(stmt, index: 3),
+                delta: SQLiteDatabase.columnInt(stmt, index: 4),
+                assetId: SQLiteDatabase.columnOptionalString(stmt, index: 5),
+                chapterId: SQLiteDatabase.columnOptionalString(stmt, index: 6),
+                createdAt: SQLiteDatabase.columnDouble(stmt, index: 7)
+            )
+        }
     }
 
     @discardableResult

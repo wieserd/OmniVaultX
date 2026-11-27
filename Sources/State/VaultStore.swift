@@ -1,8 +1,6 @@
 import Foundation
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
-import PDFKit
 
 public enum PendingTemplateActionKind: Equatable, Sendable {
     case apply
@@ -86,6 +84,7 @@ public final class VaultStore: ObservableObject {
         static let customPublishICCProfilePaths = "omnivaultx.customPublishICCProfilePaths"
         static let copyImportedChapterPDFs = "omnivaultx.copyImportedChapterPDFs"
         static let publishPlannerSettings = "omnivaultx.publishPlannerSettings"
+        static let includeSubfoldersOnImport = "omnivaultx.includeSubfoldersOnImport"
     }
 
     @Published public var managedVaultPath: String {
@@ -134,6 +133,12 @@ public final class VaultStore: ObservableObject {
     @Published public var autoEmbedMetadataOnCommit: Bool {
         didSet { UserDefaults.standard.set(autoEmbedMetadataOnCommit, forKey: PrefKeys.autoEmbedMetadataOnCommit) }
     }
+    @Published public var includeSubfoldersOnImport: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            UserDefaults.standard.set(includeSubfoldersOnImport, forKey: PrefKeys.includeSubfoldersOnImport)
+        }
+    }
     @Published public var storyAuditThresholds: StoryAuditThresholds {
         didSet {
             if let encoded = try? JSONEncoder().encode(storyAuditThresholds) {
@@ -162,7 +167,12 @@ public final class VaultStore: ObservableObject {
             }
         }
     }
-    @Published public var characters: [VaultCharacter] = []
+    @Published public var characters: [VaultCharacter] = [] {
+        didSet {
+            charactersById = Dictionary(characters.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+    }
+    public private(set) var charactersById: [String: VaultCharacter] = [:]
     @Published public var selectedCharacterId: String? = nil
     @Published public var characterTagQuotas: [CharacterTagQuota] = []
     @Published public var characterOverviewActiveTab: CharacterOverviewMiniTab = .allQuotas
@@ -172,7 +182,12 @@ public final class VaultStore: ObservableObject {
     @Published public var characterQuotaMissingOnly: Bool = false
     @Published public var characterOverviewSelection: CharacterOverviewSelection? = nil
     @Published public var tags: [VaultTag] = []
-    @Published public var assets: [VaultAsset] = []
+    @Published public var assets: [VaultAsset] = [] {
+        didSet {
+            assetsById = Dictionary(assets.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+    }
+    public private(set) var assetsById: [String: VaultAsset] = [:]
 
     // MARK: - Story & Affinity State
 
@@ -269,6 +284,8 @@ public final class VaultStore: ObservableObject {
     }
     @Published public var projectPublishPlan: ProjectPublishPlan = .defaultPlan(for: "")
     @Published public var publishExportHistory: [PublishExportRecord] = []
+    @Published public var publishOverviewMode: PublishOverviewViewMode = .schedule
+    @Published public var productionActivityLogs: [ProductionActivityEntry] = []
 
     private var isBootstrapping: Bool = true
     private var isReloadingAll: Bool = false
@@ -284,6 +301,10 @@ public final class VaultStore: ObservableObject {
     @Published public var isImporting: Bool = false
     @Published public var importStatusText: String = ""
     @Published public var isCommitting: Bool = false
+    @Published public var batchProgress: BatchProgressState? = nil
+    private var activeBatchCancelFlag: AtomicCancelFlag? = nil
+    private var activeBatchToken: UUID? = nil
+    private var batchOverlayRevealTask: Task<Void, Never>? = nil
 
     // MARK: - Vault Filter, Overview & Selection State
 
@@ -324,12 +345,12 @@ public final class VaultStore: ObservableObject {
     @Published public var isRefreshingExternalChanges: Bool = false
 
     private var toastDismissTask: Task<Void, Never>? = nil
-    private var lastSeenVaultSignatures: [String: String] = [:]
-    private var isSyncingExternalChanges: Bool = false
-    private var lastExternalSyncTime: Date = .distantPast
-    private var autoBackupSchedulerTask: Task<Void, Never>? = nil
-    private var lastHourlyRunDate: Date = .distantPast
-    private var lastTenMinuteRunDate: Date = .distantPast
+    var lastSeenVaultSignatures: [String: String] = [:]
+    var isSyncingExternalChanges: Bool = false
+    var lastExternalSyncTime: Date = .distantPast
+    var autoBackupSchedulerTask: Task<Void, Never>? = nil
+    var lastHourlyRunDate: Date = .distantPast
+    var lastTenMinuteRunDate: Date = .distantPast
 
     public init(repository: VaultRepository? = nil) {
         if let repo = repository {
@@ -367,6 +388,11 @@ public final class VaultStore: ObservableObject {
             self.autoEmbedMetadataOnCommit = defaults.bool(forKey: PrefKeys.autoEmbedMetadataOnCommit)
         } else {
             self.autoEmbedMetadataOnCommit = true
+        }
+        if defaults.object(forKey: PrefKeys.includeSubfoldersOnImport) != nil {
+            self.includeSubfoldersOnImport = defaults.bool(forKey: PrefKeys.includeSubfoldersOnImport)
+        } else {
+            self.includeSubfoldersOnImport = true
         }
         if let threshData = defaults.data(forKey: PrefKeys.storyAuditThresholds),
            let decodedThresh = try? JSONDecoder().decode(StoryAuditThresholds.self, from: threshData) {
@@ -469,7 +495,7 @@ public final class VaultStore: ObservableObject {
 
     public var selectedCharacter: VaultCharacter? {
         guard let cid = selectedCharacterId else { return nil }
-        return characters.first(where: { $0.id == cid })
+        return charactersById[cid]
     }
 
     public struct TagGroup: Identifiable {
@@ -573,10 +599,10 @@ public final class VaultStore: ObservableObject {
     }
 
     public var focusedVaultAsset: VaultAsset? {
-        if let fid = focusedAssetId, let match = assets.first(where: { $0.id == fid }) {
+        if let fid = focusedAssetId, let match = assetsById[fid] {
             return match
         }
-        if let firstSelected = selectedAssetIds.first, let match = assets.first(where: { $0.id == firstSelected }) {
+        if let firstSelected = selectedAssetIds.first, let match = assetsById[firstSelected] {
             return match
         }
         return nil
@@ -588,7 +614,7 @@ public final class VaultStore: ObservableObject {
 
     public func characterName(for characterId: String?) -> String? {
         guard let cid = characterId else { return nil }
-        return characters.first(where: { $0.id == cid })?.name
+        return charactersById[cid]?.name
     }
 
     public func assetCount(forCharacterId cid: String) -> Int {
@@ -717,7 +743,7 @@ public final class VaultStore: ObservableObject {
 
     // MARK: - Reloading & Project Isolation Reset
 
-    private func resetWorkspaceStateForProjectSwitch() {
+    func resetWorkspaceStateForProjectSwitch() {
         selectedChapterId = nil
         selectedBeatId = nil
         selectedPlacementId = nil
@@ -770,6 +796,7 @@ public final class VaultStore: ObservableObject {
         lastPublishMergeResult = nil
         projectPublishPlan = .defaultPlan(for: selectedProjectId ?? "")
         publishExportHistory.removeAll()
+        productionActivityLogs.removeAll()
         lastSeenVaultSignatures.removeAll()
     }
 
@@ -815,6 +842,7 @@ public final class VaultStore: ObservableObject {
             dismissedAuditKeys = []
             projectPublishPlan = .defaultPlan(for: "")
             publishExportHistory = []
+            productionActivityLogs = []
             selectedChapterId = nil
             selectedBeatId = nil
             selectedPlacementId = nil
@@ -830,6 +858,9 @@ public final class VaultStore: ObservableObject {
             dismissedAuditKeys = (try? repository.fetchDismissedAuditKeys(projectId: projectId)) ?? []
             projectPublishPlan = (try? repository.fetchProjectPublishPlan(projectId: projectId)) ?? .defaultPlan(for: projectId)
             publishExportHistory = (try? repository.fetchPublishExportHistory(projectId: projectId)) ?? []
+            let thirtyDaysAgo = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+            let sinceKey = PublishPlannerEngine.dayKey(for: thirtyDaysAgo)
+            productionActivityLogs = (try? repository.fetchProductionActivityLogs(projectId: projectId, sinceDayKey: sinceKey)) ?? []
 
             if selectedChapterId == nil || !storyChapters.contains(where: { $0.id == selectedChapterId }) {
                 selectedChapterId = storyChapters.first?.id
@@ -912,172 +943,198 @@ public final class VaultStore: ObservableObject {
         }
     }
 
+    // MARK: - Batch Progress & Cancellation Helpers
+
+    @discardableResult
+    private func beginBatchProgress(
+        kind: BatchOperationKind,
+        title: String? = nil,
+        initialPhase: String,
+        initialTotal: Int = 0
+    ) -> (token: UUID, cancelFlag: AtomicCancelFlag) {
+        batchOverlayRevealTask?.cancel()
+        batchOverlayRevealTask = nil
+
+        let token = UUID()
+        let cancelFlag = AtomicCancelFlag()
+        let immediate = initialTotal >= 10
+
+        activeBatchToken = token
+        activeBatchCancelFlag = cancelFlag
+        batchProgress = BatchProgressState(
+            kind: kind,
+            title: title ?? kind.defaultTitle,
+            phaseText: initialPhase,
+            currentFilename: "",
+            processedCount: 0,
+            totalCount: initialTotal,
+            folderCount: 0,
+            startedAt: Date(),
+            isOverlayVisible: immediate,
+            isCancelling: false,
+            statPills: []
+        )
+
+        if !immediate {
+            batchOverlayRevealTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled,
+                      let self,
+                      self.activeBatchToken == token,
+                      self.batchProgress != nil else { return }
+                self.batchProgress?.isOverlayVisible = true
+            }
+        }
+
+        return (token, cancelFlag)
+    }
+
+    public func cancelActiveBatchOperation() {
+        guard let flag = activeBatchCancelFlag else { return }
+        flag.cancel()
+        if batchProgress != nil {
+            batchProgress?.isCancelling = true
+            batchProgress?.phaseText = "Cancelling safely after current file…"
+        }
+    }
+
+    private func endBatchProgress(for token: UUID) {
+        guard activeBatchToken == token else { return }
+        batchOverlayRevealTask?.cancel()
+        batchOverlayRevealTask = nil
+        activeBatchToken = nil
+        activeBatchCancelFlag = nil
+        batchProgress = nil
+    }
+
     public func ingestToTriage(urls: [URL]) {
         guard !urls.isEmpty else { return }
+        guard activeBatchToken == nil, !isImporting, !isCommitting, !isDroppingToBeat else {
+            showToast("Another batch operation is already running.")
+            return
+        }
+
         isImporting = true
         importStatusText = "Scanning images…"
+        let (batchToken, cancelFlag) = beginBatchProgress(
+            kind: .triageImport,
+            title: "Importing to Triage",
+            initialPhase: includeSubfoldersOnImport ? "Scanning folders & subfolders…" : "Scanning selected files & folders…",
+            initialTotal: 0
+        )
 
         let existingQueuePaths = Set(triageItems.map { $0.sourceURL.standardizedFileURL.path })
+        let existingQueueShas = Set(triageItems.map(\.originalSha256).filter { !$0.isEmpty })
+        let existingQueuePixels = Set(triageItems.map(\.pixelHash).filter { BatchImportEngine.isValidPixelHash($0) })
+        let includeSubfolders = includeSubfoldersOnImport
         let presetCharId = triagePresetCharacterId
         let presetTags = triagePresetTags
-        let repo = repository
+        let vaultIndex = VaultAssetHashIndex(assets: assets)
         let charList = characters
         let tagList = tags
         let catMap = tagCategoryMap
-        let activeProjectId = selectedProject?.id
+        let publishImportProgress: @Sendable (BatchImportProgressUpdate, String) -> Void = { [weak self] update, foldersText in
+            Task { @MainActor in
+                guard let self, self.activeBatchToken == batchToken else { return }
+                let cancelling = self.batchProgress?.isCancelling == true
+                self.batchProgress?.processedCount = update.processed
+                self.batchProgress?.totalCount = update.total
+                self.batchProgress?.currentFilename = update.currentFilename
+                self.batchProgress?.phaseText = cancelling
+                    ? "Cancelling safely (\(update.processed) / \(update.total))…"
+                    : "Analyzing \(update.processed) / \(update.total) across \(foldersText)"
+                self.batchProgress?.statPills = [
+                    BatchProgressStat(id: "vault_dups", label: "Vault Dups", value: "\(update.vaultDuplicates)", tone: update.vaultDuplicates > 0 ? .warning : .neutral),
+                    BatchProgressStat(id: "inbatch_skip", label: "In-Batch Skipped", value: "\(update.inBatchSkipped)", tone: update.inBatchSkipped > 0 ? .accent : .neutral),
+                    BatchProgressStat(id: "auto_tagged", label: "Auto-Tagged", value: "\(update.autoTagged)", tone: update.autoTagged > 0 ? .success : .neutral)
+                ]
+                self.importStatusText = "Analyzing \(update.processed) / \(update.total)…"
+            }
+        }
 
         Task {
-            let discoveredURLs: [URL] = await Task.detached(priority: .userInitiated) {
-                Self.collectImageURLs(from: urls, excludingPaths: existingQueuePaths)
+            let discovery: FolderDiscoveryResult = await Task.detached(priority: .userInitiated) {
+                BatchImportEngine.collectImageURLs(
+                    from: urls,
+                    excludingPaths: existingQueuePaths,
+                    includeSubfolders: includeSubfolders
+                )
             }.value
 
-            if discoveredURLs.isEmpty {
+            if cancelFlag.isCancelled {
                 isImporting = false
                 importStatusText = ""
+                endBatchProgress(for: batchToken)
+                showToast("Import cancelled before analysis started.")
+                return
+            }
+
+            if discovery.urls.isEmpty {
+                isImporting = false
+                importStatusText = ""
+                endBatchProgress(for: batchToken)
                 showToast("No new PNG/JPG/WebP images found.")
                 return
             }
 
-            importStatusText = "Analyzing \(discoveredURLs.count) image(s)…"
+            let total = discovery.urls.count
+            let foldersText = "\(discovery.folderCount) folder\(discovery.folderCount == 1 ? "" : "s")"
+            importStatusText = "Analyzing \(total) image(s)…"
 
-            let analyzed: [TriageItem] = await Task.detached(priority: .userInitiated) {
-                var results: [TriageItem] = []
-                results.reserveCapacity(discoveredURLs.count)
-
-                for fileURL in discoveredURLs {
-                    let sha = (try? ImageIntegrityEngine.computeFileSHA256(url: fileURL)) ?? ""
-                    let fp = ImageIntegrityEngine.computePixelFingerprint(url: fileURL)
-                    let meta = ImageIntegrityEngine.extractMetadata(from: fileURL)
-
-                    let duplicate = try? repo.findExistingAsset(
-                        embeddedId: meta.embeddedMeta?.id,
-                        sha256: sha,
-                        pixelHash: fp.pixelHash,
-                        projectId: activeProjectId
-                    )
-
-                    var charId = presetCharId
-                    if charId == nil, let embeddedChar = meta.embeddedMeta?.character {
-                        charId = charList.first(where: { $0.name.caseInsensitiveCompare(embeddedChar) == .orderedSame })?.id
-                    }
-
-                    var itemTags = Array(presetTags)
-                    if let embeddedTags = meta.embeddedMeta?.tags {
-                        for t in embeddedTags where !t.isEmpty {
-                            let withoutTag = itemTags.filter { $0.caseInsensitiveCompare(t) != .orderedSame }
-                            itemTags = VaultRepository.toggleTag(t, in: withoutTag, tagCategories: catMap)
-                        }
-                    }
-
-                    let autoMatch = SmartAutoTagger.analyze(
-                        prompt: meta.prompt,
-                        filename: fileURL.lastPathComponent,
-                        existingTags: itemTags,
-                        existingCharacterId: charId,
-                        availableTags: tagList,
-                        characters: charList
-                    )
-
-                    var autoDetectedTags: Set<String> = []
-                    for tag in autoMatch.matchedTags {
-                        let withoutTag = itemTags.filter { $0.caseInsensitiveCompare(tag) != .orderedSame }
-                        itemTags = VaultRepository.toggleTag(tag, in: withoutTag, tagCategories: catMap)
-                        autoDetectedTags.insert(tag)
-                    }
-
-                    var isCharAuto = false
-                    if charId == nil, let autoCharId = autoMatch.matchedCharacterId {
-                        charId = autoCharId
-                        isCharAuto = true
-                    }
-
-                    results.append(
-                        TriageItem(
-                            id: UUID().uuidString,
-                            sourceURL: fileURL,
-                            filename: fileURL.lastPathComponent,
-                            width: fp.width,
-                            height: fp.height,
-                            fileSize: fp.fileSize,
-                            originalSha256: sha,
-                            pixelHash: fp.pixelHash,
-                            dhash: fp.dhash,
-                            prompt: meta.prompt,
-                            negativePrompt: meta.negativePrompt,
-                            modelName: meta.modelName,
-                            seed: meta.seed,
-                            sourceTool: meta.sourceTool,
-                            embeddedMeta: meta.embeddedMeta,
-                            duplicateOfAsset: duplicate,
-                            decision: .undecided,
-                            assignedCharacterId: charId,
-                            assignedTags: Set(itemTags),
-                            autoTaggedTags: autoDetectedTags,
-                            isCharacterAutoDetected: isCharAuto
-                        )
-                    )
+            if activeBatchToken == batchToken {
+                batchProgress?.totalCount = total
+                batchProgress?.folderCount = discovery.folderCount
+                batchProgress?.phaseText = "Found \(total) image\(total == 1 ? "" : "s") across \(foldersText)"
+                if total >= 10 {
+                    batchOverlayRevealTask?.cancel()
+                    batchOverlayRevealTask = nil
+                    batchProgress?.isOverlayVisible = true
                 }
-                return results
-            }.value
-
-            triageItems.append(contentsOf: analyzed)
-            if focusedTriageId == nil {
-                focusedTriageId = analyzed.first?.id
             }
-            if selectedTriageIds.isEmpty, let first = analyzed.first {
+
+            let analysisResult = await BatchImportEngine.analyzeTriageBatch(
+                urls: discovery.urls,
+                vaultIndex: vaultIndex,
+                existingQueueShas: existingQueueShas,
+                existingQueuePixelHashes: existingQueuePixels,
+                presetCharacterId: presetCharId,
+                presetTags: presetTags,
+                availableTags: tagList,
+                characters: charList,
+                tagCategoryMap: catMap,
+                cancelFlag: cancelFlag
+            ) { update in
+                publishImportProgress(update, foldersText)
+            }
+
+            triageItems.append(contentsOf: analysisResult.items)
+            if focusedTriageId == nil {
+                focusedTriageId = analysisResult.items.first?.id
+            }
+            if selectedTriageIds.isEmpty, let first = analysisResult.items.first {
                 selectedTriageIds = [first.id]
             }
 
             isImporting = false
             importStatusText = ""
-            let dupCount = analyzed.filter { $0.isDuplicate }.count
-            let autoCount = analyzed.filter { $0.hasAutoDetections }.count
-            if dupCount > 0 {
-                showToast("\(analyzed.count) loaded (\(dupCount) already in Vault, \(autoCount) auto-tagged).")
-            } else if autoCount > 0 {
-                showToast("\(analyzed.count) image(s) loaded · \(autoCount) auto-tagged from prompts/filenames.")
+            endBatchProgress(for: batchToken)
+
+            let loaded = analysisResult.items.count
+            let dupCount = analysisResult.vaultDuplicateCount
+            let skippedCount = analysisResult.inBatchSkippedCount
+            let autoCount = analysisResult.autoTaggedCount
+
+            var parts: [String] = []
+            if analysisResult.wasCancelled {
+                parts.append("Cancelled — kept \(loaded) of \(analysisResult.totalDiscovered) analyzed")
             } else {
-                showToast("\(analyzed.count) image(s) loaded into Triage.")
+                parts.append("\(loaded) image\(loaded == 1 ? "" : "s") loaded into Triage")
             }
+            if dupCount > 0 { parts.append("\(dupCount) already in Vault") }
+            if skippedCount > 0 { parts.append("\(skippedCount) exact dup\(skippedCount == 1 ? "" : "s") skipped") }
+            if autoCount > 0 { parts.append("\(autoCount) auto-tagged") }
+            showToast(parts.joined(separator: " · "))
         }
-    }
-
-    private nonisolated static func collectImageURLs(from urls: [URL], excludingPaths: Set<String>) -> [URL] {
-        let supportedExts: Set<String> = ["png", "jpg", "jpeg", "webp"]
-        var collected: [URL] = []
-        var seen = excludingPaths
-        let fm = FileManager.default
-
-        for url in urls {
-            let std = url.standardizedFileURL
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: std.path, isDirectory: &isDir) else { continue }
-
-            if isDir.boolValue {
-                if let enumerator = fm.enumerator(
-                    at: std,
-                    includingPropertiesForKeys: [.isRegularFileKey, .isHiddenKey],
-                    options: [.skipsHiddenFiles]
-                ) {
-                    for case let childURL as URL in enumerator {
-                        let childStd = childURL.standardizedFileURL
-                        let ext = childStd.pathExtension.lowercased()
-                        if supportedExts.contains(ext) && !seen.contains(childStd.path) {
-                            seen.insert(childStd.path)
-                            collected.append(childStd)
-                        }
-                    }
-                }
-            } else {
-                let ext = std.pathExtension.lowercased()
-                if supportedExts.contains(ext) && !seen.contains(std.path) {
-                    seen.insert(std.path)
-                    collected.append(std)
-                }
-            }
-        }
-
-        return collected.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     // MARK: - Triage Actions
@@ -1257,7 +1314,10 @@ public final class VaultStore: ObservableObject {
     }
 
     public func commitTriageToVault() {
-        guard !isCommitting else { return }
+        guard activeBatchToken == nil, !isCommitting, !isImporting, !isDroppingToBeat else {
+            showToast("Another batch operation is already running.")
+            return
+        }
         let itemsToKeep = triageItems.filter { $0.decision == .keep }
         let itemsToReject = triageItems.filter { $0.decision == .reject }
         guard !itemsToKeep.isEmpty || !itemsToReject.isEmpty else {
@@ -1265,7 +1325,15 @@ public final class VaultStore: ObservableObject {
             return
         }
 
+        let totalOps = itemsToKeep.count + itemsToReject.count
         isCommitting = true
+        let (batchToken, cancelFlag) = beginBatchProgress(
+            kind: .vaultCommit,
+            title: "Committing to Vault",
+            initialPhase: "Saving \(totalOps) reviewed image\(totalOps == 1 ? "" : "s")…",
+            initialTotal: totalOps
+        )
+
         let vaultRoot = projectVaultDirectory(for: selectedProject)
         let moveSource = (importAction == .move)
         let trashRejected = (rejectAction == .moveToTrash)
@@ -1274,9 +1342,27 @@ public final class VaultStore: ObservableObject {
         let projectId = selectedProject?.id
         let charSnapshot = characters
         let repo = repository
+        let publishCommitProgress: @Sendable (Int, String, Int, Int, Int, Int) -> Void = { [weak self] snapProc, filename, snapAdded, snapTrashed, snapSkipped, snapFailed in
+            Task { @MainActor in
+                guard let self, self.activeBatchToken == batchToken else { return }
+                let cancelling = self.batchProgress?.isCancelling == true
+                self.batchProgress?.processedCount = snapProc
+                self.batchProgress?.currentFilename = filename
+                self.batchProgress?.phaseText = cancelling
+                    ? "Stopping safely after current file (\(snapProc) / \(totalOps))…"
+                    : "Processing \(snapProc) / \(totalOps)"
+                self.batchProgress?.statPills = [
+                    BatchProgressStat(id: "committed", label: "Committed", value: "\(snapAdded)", tone: snapAdded > 0 ? .success : .neutral),
+                    BatchProgressStat(id: "trashed", label: "Rejected", value: "\(snapTrashed)", tone: .neutral),
+                    BatchProgressStat(id: "skipped", label: "Skipped/Removed", value: "\(snapSkipped)", tone: snapSkipped > 0 ? .warning : .neutral),
+                    BatchProgressStat(id: "failed", label: "Failed", value: "\(snapFailed)", tone: snapFailed > 0 ? .warning : .neutral)
+                ]
+            }
+        }
 
         Task {
-            let summary = await Task.detached(priority: .userInitiated) { () -> (added: Int, skippedDup: Int, trashed: Int, removedOnly: Int, failed: Int) in
+            let summary = await Task.detached(priority: .userInitiated) {
+                () -> (added: Int, skippedDup: Int, trashed: Int, removedOnly: Int, failed: Int, handledIds: Set<String>, wasCancelled: Bool) in
                 let fm = FileManager.default
                 try? fm.createDirectory(at: vaultRoot, withIntermediateDirectories: true)
 
@@ -1285,10 +1371,23 @@ public final class VaultStore: ObservableObject {
                 var trashed = 0
                 var removedOnly = 0
                 var failed = 0
+                var processed = 0
+                var handledIds = Set<String>()
+                var lastEmit = Date().timeIntervalSinceReferenceDate
+
+                func emitProgress(filename: String, force: Bool = false) {
+                    let now = Date().timeIntervalSinceReferenceDate
+                    guard force || processed == 1 || processed >= totalOps || (now - lastEmit) >= 0.05 else { return }
+                    lastEmit = now
+                    publishCommitProgress(processed, filename, added, trashed, skippedDup + removedOnly, failed)
+                }
 
                 for item in itemsToKeep {
+                    if cancelFlag.isCancelled { break }
                     if item.duplicateOfAsset != nil {
                         skippedDup += 1
+                        processed += 1
+                        emitProgress(filename: item.filename)
                         continue
                     }
 
@@ -1356,13 +1455,18 @@ public final class VaultStore: ObservableObject {
                             tags: sortedTags
                         )
                         try repo.insertAsset(asset)
+                        handledIds.insert(item.id)
                         added += 1
                     } catch {
                         failed += 1
                     }
+
+                    processed += 1
+                    emitProgress(filename: item.filename)
                 }
 
                 for item in itemsToReject {
+                    if cancelFlag.isCancelled { break }
                     if trashRejected {
                         do {
                             try fm.trashItem(at: item.sourceURL, resultingItemURL: nil)
@@ -1373,17 +1477,17 @@ public final class VaultStore: ObservableObject {
                     } else {
                         removedOnly += 1
                     }
+                    handledIds.insert(item.id)
+                    processed += 1
+                    emitProgress(filename: item.filename)
                 }
 
-                return (added, skippedDup, trashed, removedOnly, failed)
+                emitProgress(filename: "", force: true)
+                return (added, skippedDup, trashed, removedOnly, failed, handledIds, cancelFlag.isCancelled)
             }.value
 
-            // Keep undecided items (and skipped duplicates so user still sees why if not rejected)
-            let handledIds = Set(
-                itemsToKeep.filter { $0.duplicateOfAsset == nil }.map(\.id)
-                + itemsToReject.map(\.id)
-            )
-            triageItems.removeAll { handledIds.contains($0.id) }
+            // Keep undecided items, skipped duplicates, and any items not reached before Cancel
+            triageItems.removeAll { summary.handledIds.contains($0.id) }
             selectedTriageIds = selectedTriageIds.intersection(Set(triageItems.map(\.id)))
             if let fid = focusedTriageId, !triageItems.contains(where: { $0.id == fid }) {
                 focusedTriageId = triageItems.first?.id
@@ -1391,18 +1495,22 @@ public final class VaultStore: ObservableObject {
 
             reloadAll()
             isCommitting = false
+            endBatchProgress(for: batchToken)
 
             var parts: [String] = []
+            if summary.wasCancelled { parts.append("Commit cancelled") }
             if summary.added > 0 { parts.append("\(summary.added) committed to Vault") }
             if summary.trashed > 0 { parts.append("\(summary.trashed) moved to Trash") }
             if summary.removedOnly > 0 { parts.append("\(summary.removedOnly) removed") }
             if summary.skippedDup > 0 { parts.append("\(summary.skippedDup) duplicates skipped") }
             if summary.failed > 0 { parts.append("\(summary.failed) failed") }
-            showToast(parts.joined(separator: " · "))
+            if !parts.isEmpty {
+                showToast(parts.joined(separator: " · "))
+            }
         }
     }
 
-    private nonisolated static func uniqueDestinationURL(in directory: URL, filename: String) -> URL {
+    nonisolated static func uniqueDestinationURL(in directory: URL, filename: String) -> URL {
         let fm = FileManager.default
         let candidate = directory.appendingPathComponent(filename)
         if !fm.fileExists(atPath: candidate.path) {
@@ -1526,6 +1634,7 @@ public final class VaultStore: ObservableObject {
             asset.tags.contains { $0.caseInsensitiveCompare(tagName) == .orderedSame }
         }
 
+        let todayKey = PublishPlannerEngine.dayKey(for: Date())
         for asset in targets {
             let nextTags: [String]
             if allHaveTag {
@@ -1535,6 +1644,17 @@ public final class VaultStore: ObservableObject {
                 nextTags = VaultRepository.toggleTag(tagName, in: withoutTag, tagCategories: catMap)
             }
             try? repository.setAssetTags(assetId: asset.id, tags: nextTags)
+            let wasFinished = asset.isFinished
+            let nowFinished = nextTags.contains { WorkflowStage.stage(forTagName: $0) == .ready }
+            if wasFinished != nowFinished, let pid = selectedProject?.id ?? asset.projectId {
+                try? repository.logProductionActivity(
+                    projectId: pid,
+                    type: .artReady,
+                    delta: nowFinished ? 1 : -1,
+                    dayKey: todayKey,
+                    assetId: asset.id
+                )
+            }
         }
         reloadAll()
         reembedMetadataForAssets(ids: assetIds)
@@ -1543,6 +1663,7 @@ public final class VaultStore: ObservableObject {
     public func setWorkflowStage(_ stage: WorkflowStage?, forAssetIds ids: Set<String>) {
         let targets = assets.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
+        let todayKey = PublishPlannerEngine.dayKey(for: Date())
         do {
             if let stage {
                 _ = try repository.ensureTag(name: stage.tag, category: "workflow")
@@ -1553,6 +1674,17 @@ public final class VaultStore: ObservableObject {
                     filtered.append(stage.tag)
                 }
                 try repository.setAssetTags(assetId: asset.id, tags: filtered)
+                let wasFinished = asset.isFinished
+                let nowFinished = (stage == .ready)
+                if wasFinished != nowFinished, let pid = selectedProject?.id ?? asset.projectId {
+                    try? repository.logProductionActivity(
+                        projectId: pid,
+                        type: .artReady,
+                        delta: nowFinished ? 1 : -1,
+                        dayKey: todayKey,
+                        assetId: asset.id
+                    )
+                }
             }
             reloadAll()
             reembedMetadataForAssets(ids: ids)
@@ -1586,7 +1718,7 @@ public final class VaultStore: ObservableObject {
         }
     }
 
-    private func reembedMetadataForAssets(ids: Set<String>) {
+    func reembedMetadataForAssets(ids: Set<String>) {
         guard autoEmbedMetadataOnCommit else { return }
         let targets = assets.filter { ids.contains($0.id) }
         let chars = characters
@@ -2352,7 +2484,7 @@ public final class VaultStore: ObservableObject {
     }
 
     public func asset(forId assetId: String) -> VaultAsset? {
-        assets.first(where: { $0.id == assetId })
+        assetsById[assetId]
     }
 
     public func validateStoryTemplate(_ doc: StoryTemplateDocument) -> StoryTemplateValidationReport {
@@ -2869,8 +3001,19 @@ public final class VaultStore: ObservableObject {
 
     public func dropExternalFiles(_ urls: [URL], ontoBeat beat: StoryBeat) {
         guard !urls.isEmpty, let project = selectedProject else { return }
+        guard activeBatchToken == nil, !isDroppingToBeat, !isImporting, !isCommitting else {
+            showToast("Another batch operation is already running.")
+            return
+        }
         isDroppingToBeat = true
+        let (batchToken, cancelFlag) = beginBatchProgress(
+            kind: .storyBeatDrop,
+            title: "Placing Images in '\(beat.title)'",
+            initialPhase: includeSubfoldersOnImport ? "Scanning folders & subfolders…" : "Scanning dropped files…",
+            initialTotal: 0
+        )
 
+        let includeSubfolders = includeSubfoldersOnImport
         let vaultRoot = projectVaultDirectory(for: project)
         let shouldRename = autoRenameOnCommit
         let shouldEmbed = autoEmbedMetadataOnCommit
@@ -2878,28 +3021,81 @@ public final class VaultStore: ObservableObject {
         let charList = characters
         let chapter = storyChapters.first(where: { $0.id == beat.chapterId })
             ?? StoryChapter(id: beat.chapterId, projectId: project.id, title: "Chapter", sortOrder: 0)
+        let publishDropProgress: @Sendable (Int, Int, String, Int, Int, Int, Int) -> Void = { [weak self] sProc, totalCount, filename, sPlaced, sLinked, sConflicts, sFailed in
+            Task { @MainActor in
+                guard let self, self.activeBatchToken == batchToken else { return }
+                let cancelling = self.batchProgress?.isCancelling == true
+                self.batchProgress?.processedCount = sProc
+                self.batchProgress?.currentFilename = filename
+                self.batchProgress?.phaseText = cancelling
+                    ? "Stopping safely after current file (\(sProc) / \(totalCount))…"
+                    : "Placing \(sProc) / \(totalCount)"
+                self.batchProgress?.statPills = [
+                    BatchProgressStat(id: "placed", label: "Placed", value: "\(sPlaced)", tone: sPlaced > 0 ? .success : .neutral),
+                    BatchProgressStat(id: "linked", label: "Vault Linked", value: "\(sLinked)", tone: sLinked > 0 ? .accent : .neutral),
+                    BatchProgressStat(id: "conflicts", label: "Conflicts", value: "\(sConflicts)", tone: sConflicts > 0 ? .warning : .neutral),
+                    BatchProgressStat(id: "failed", label: "Failed", value: "\(sFailed)", tone: sFailed > 0 ? .warning : .neutral)
+                ]
+            }
+        }
 
         Task {
-            let discovered = await Task.detached(priority: .userInitiated) {
-                Self.collectImageURLs(from: urls, excludingPaths: [])
+            let discovery = await Task.detached(priority: .userInitiated) {
+                BatchImportEngine.collectImageURLs(
+                    from: urls,
+                    excludingPaths: [],
+                    includeSubfolders: includeSubfolders
+                )
             }.value
 
-            guard !discovered.isEmpty else {
+            if cancelFlag.isCancelled {
                 isDroppingToBeat = false
+                endBatchProgress(for: batchToken)
+                showToast("Beat placement cancelled.")
+                return
+            }
+
+            guard !discovery.urls.isEmpty else {
+                isDroppingToBeat = false
+                endBatchProgress(for: batchToken)
                 showToast("No PNG/JPG/WebP images found in drop.")
                 return
             }
 
+            let discovered = discovery.urls
+            let total = discovered.count
+            let foldersText = "\(discovery.folderCount) folder\(discovery.folderCount == 1 ? "" : "s")"
+            if activeBatchToken == batchToken {
+                batchProgress?.totalCount = total
+                batchProgress?.folderCount = discovery.folderCount
+                batchProgress?.phaseText = "Found \(total) image\(total == 1 ? "" : "s") across \(foldersText)"
+                if total >= 10 {
+                    batchOverlayRevealTask?.cancel()
+                    batchOverlayRevealTask = nil
+                    batchProgress?.isOverlayVisible = true
+                }
+            }
+
             let outcome = await Task.detached(priority: .userInitiated) {
-                () -> (placedNew: Int, linkedVault: Int, alreadyInBeat: Int, conflicts: [StoryPlacementConflict], failed: Int) in
+                () -> (placedNew: Int, linkedVault: Int, alreadyInBeat: Int, conflicts: [StoryPlacementConflict], failed: Int, wasCancelled: Bool) in
                 let fm = FileManager.default
                 var placedNew = 0
                 var linkedVault = 0
                 var alreadyInBeat = 0
                 var conflicts: [StoryPlacementConflict] = []
                 var failed = 0
+                var processed = 0
+                var lastEmit = Date().timeIntervalSinceReferenceDate
+
+                func emitProgress(filename: String, force: Bool = false) {
+                    let now = Date().timeIntervalSinceReferenceDate
+                    guard force || processed == 1 || processed >= total || (now - lastEmit) >= 0.05 else { return }
+                    lastEmit = now
+                    publishDropProgress(processed, total, filename, placedNew, linkedVault, conflicts.count, failed)
+                }
 
                 for fileURL in discovered {
+                    if cancelFlag.isCancelled { break }
                     let sha = (try? ImageIntegrityEngine.computeFileSHA256(url: fileURL)) ?? ""
                     let fp = ImageIntegrityEngine.computePixelFingerprint(url: fileURL)
                     let meta = ImageIntegrityEngine.extractMetadata(from: fileURL)
@@ -2930,6 +3126,8 @@ public final class VaultStore: ObservableObject {
                                 failed += 1
                             }
                         }
+                        processed += 1
+                        emitProgress(filename: fileURL.lastPathComponent)
                         continue
                     }
 
@@ -3002,16 +3200,22 @@ public final class VaultStore: ObservableObject {
                     } catch {
                         failed += 1
                     }
+
+                    processed += 1
+                    emitProgress(filename: fileURL.lastPathComponent)
                 }
 
-                return (placedNew, linkedVault, alreadyInBeat, conflicts, failed)
+                emitProgress(filename: "", force: true)
+                return (placedNew, linkedVault, alreadyInBeat, conflicts, failed, cancelFlag.isCancelled)
             }.value
 
             isDroppingToBeat = false
+            endBatchProgress(for: batchToken)
             reloadAll()
             storyConflictQueue.append(contentsOf: outcome.conflicts)
 
             var msgs: [String] = []
+            if outcome.wasCancelled { msgs.append("Beat drop cancelled") }
             if outcome.placedNew > 0 { msgs.append("\(outcome.placedNew) ingested into Vault & placed") }
             if outcome.linkedVault > 0 { msgs.append("\(outcome.linkedVault) recognized from Vault & placed") }
             if outcome.alreadyInBeat > 0 { msgs.append("\(outcome.alreadyInBeat) already in Beat") }
@@ -3097,1812 +3301,6 @@ public final class VaultStore: ObservableObject {
             showToast("Saved '\(destURL.lastPathComponent)'.")
         } catch {
             showToast("Script export error: \(error.localizedDescription)")
-        }
-    }
-
-    // MARK: - External Edit Detection, Edit in Affinity & Replace File
-
-    private func appDisplayName(at appURL: URL, fallback: String? = nil) -> String {
-        Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? fallback
-            ?? appURL.deletingPathExtension().lastPathComponent
-    }
-
-    public var customExternalEditorApp: (name: String, url: URL)? {
-        let trimmed = externalEditorAppPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, FileManager.default.fileExists(atPath: trimmed) else {
-            return nil
-        }
-        let appURL = URL(fileURLWithPath: trimmed)
-        return (appDisplayName(at: appURL), appURL)
-    }
-
-    public var autoDetectedAffinityApp: (name: String, url: URL)? {
-        let bundleCandidates: [(id: String, fallbackName: String)] = [
-            ("com.seriflabs.affinityphoto2", "Affinity Photo 2"),
-            ("com.seriflabs.affinityphoto", "Affinity Photo"),
-            ("com.canva.affinity", "Affinity"),
-            ("com.seriflabs.affinity", "Affinity"),
-            ("com.seriflabs.affinitydesigner2", "Affinity Designer 2"),
-            ("com.seriflabs.affinitydesigner", "Affinity Designer"),
-            ("com.seriflabs.affinitypublisher2", "Affinity Publisher 2"),
-            ("com.seriflabs.affinitypublisher", "Affinity Publisher")
-        ]
-        for candidate in bundleCandidates {
-            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: candidate.id) {
-                return (appDisplayName(at: appURL, fallback: candidate.fallbackName), appURL)
-            }
-        }
-        let pathCandidates = [
-            "/Applications/Affinity Photo 2.app",
-            "/Applications/Affinity.app",
-            "/Applications/Affinity Designer 2.app",
-            "/Applications/Affinity Publisher 2.app"
-        ]
-        for path in pathCandidates where FileManager.default.fileExists(atPath: path) {
-            let url = URL(fileURLWithPath: path)
-            return (appDisplayName(at: url), url)
-        }
-        return nil
-    }
-
-    public var detectedAffinityApp: (name: String, url: URL)? {
-        customExternalEditorApp ?? autoDetectedAffinityApp
-    }
-
-    public var resolvedExternalEditorApp: (name: String, url: URL, isCustom: Bool)? {
-        if let custom = customExternalEditorApp {
-            return (custom.name, custom.url, true)
-        }
-        if let detected = autoDetectedAffinityApp {
-            return (detected.name, detected.url, false)
-        }
-        return nil
-    }
-
-    public var externalEditorPathDisplay: String {
-        let custom = externalEditorAppPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !custom.isEmpty {
-            if FileManager.default.fileExists(atPath: custom) {
-                return custom
-            }
-            return "\(custom) (not found on disk)"
-        }
-        if let detected = autoDetectedAffinityApp {
-            return detected.url.path
-        }
-        return "Auto-Detect (no Affinity or graphic software found)"
-    }
-
-    public func chooseExternalEditorApp() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Affinity or Graphic Design Software"
-        panel.message = "Select the .app bundle used to edit pages and open linked Affinity project files."
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.allowedContentTypes = [.application]
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        externalEditorAppPath = url.path
-        let name = appDisplayName(at: url)
-        showToast("Graphic editor set to '\(name)'.")
-    }
-
-    public func resetExternalEditorApp() {
-        externalEditorAppPath = ""
-        showToast("Graphic editor reset to Auto-Detect.")
-    }
-
-    public var externalEditorButtonTitle: String {
-        if let app = detectedAffinityApp {
-            return "Edit in \(app.name)"
-        }
-        return "Open in External Editor"
-    }
-
-    public func editAssetInAffinity(_ asset: VaultAsset) {
-        guard FileManager.default.fileExists(atPath: asset.filePath) else {
-            showToast("Image file missing on disk.")
-            return
-        }
-        if let app = detectedAffinityApp {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            NSWorkspace.shared.open([asset.fileURL], withApplicationAt: app.url, configuration: config) { [weak self] _, error in
-                if let error {
-                    Task { @MainActor [weak self] in
-                        self?.showToast("Could not open in \(app.name): \(error.localizedDescription)")
-                    }
-                }
-            }
-        } else {
-            NSWorkspace.shared.open(asset.fileURL)
-        }
-    }
-
-    public func openReplaceFilePicker(for asset: VaultAsset) {
-        let panel = NSOpenPanel()
-        panel.title = "Replace Image File for '\(asset.filename)'"
-        panel.message = "All tags, character links, AI prompt, and Story placements will be preserved."
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        if panel.runModal() == .OK, let url = panel.url {
-            replaceAssetFile(asset, with: url)
-        }
-    }
-
-    public func replaceAssetFile(_ asset: VaultAsset, with sourceURL: URL) {
-        let fm = FileManager.default
-        guard sourceURL.path != asset.filePath else {
-            showToast("Selected file is already the current Vault image.")
-            return
-        }
-        guard AffinitySyncEngine.isReadableImage(url: sourceURL) else {
-            showToast("Selected file is not a readable image.")
-            return
-        }
-
-        let sourceExt = sourceURL.pathExtension.isEmpty ? asset.fileExtension : sourceURL.pathExtension.lowercased()
-        let oldExt = (asset.fileExtension.isEmpty ? asset.fileURL.pathExtension : asset.fileExtension).lowercased()
-        let destDir = asset.fileURL.deletingLastPathComponent()
-        try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
-
-        let destURL: URL
-        let tempCopy = destDir.appendingPathComponent(".\(UUID().uuidString)_replace.\(sourceExt)")
-
-        do {
-            if sourceExt == oldExt && fm.fileExists(atPath: asset.fileURL.path) {
-                destURL = asset.fileURL
-                try fm.copyItem(at: sourceURL, to: tempCopy)
-                _ = try fm.replaceItemAt(destURL, withItemAt: tempCopy)
-            } else {
-                let baseName = (asset.filename as NSString).deletingPathExtension
-                let candidateName = sourceExt.isEmpty ? baseName : "\(baseName).\(sourceExt)"
-                destURL = Self.uniqueDestinationURL(in: destDir, filename: candidateName)
-                try fm.copyItem(at: sourceURL, to: destURL)
-                if destURL.path != asset.filePath && fm.fileExists(atPath: asset.filePath) {
-                    try? fm.removeItem(at: asset.fileURL)
-                }
-            }
-
-            let fp = ImageIntegrityEngine.computePixelFingerprint(url: destURL)
-            if autoEmbedMetadataOnCommit {
-                let charName = characterName(for: asset.characterId)
-                let payload = EmbeddedOmniVaultMetadata(
-                    id: asset.id,
-                    character: charName,
-                    tags: asset.tags,
-                    pixelHash: fp.pixelHash
-                )
-                _ = ImageIntegrityEngine.embedMetadata(into: destURL, payload: payload)
-            }
-
-            let finalSha = (try? ImageIntegrityEngine.computeFileSHA256(url: destURL)) ?? asset.currentSha256
-            let finalSize = AffinitySyncEngine.fileStat(url: destURL)?.size ?? fp.fileSize
-            try repository.updateAssetFileMetrics(
-                assetId: asset.id,
-                filename: destURL.lastPathComponent,
-                filePath: destURL.path,
-                fileExtension: sourceExt,
-                currentSha256: finalSha,
-                pixelHash: fp.pixelHash,
-                dhash: fp.dhash,
-                width: fp.width,
-                height: fp.height,
-                fileSize: finalSize
-            )
-
-            var updatedAsset = asset
-            updatedAsset.filename = destURL.lastPathComponent
-            updatedAsset.filePath = destURL.path
-            updatedAsset.fileExtension = sourceExt
-            updatedAsset.currentSha256 = finalSha
-            updatedAsset.pixelHash = fp.pixelHash
-            updatedAsset.dhash = fp.dhash
-            updatedAsset.width = fp.width
-            updatedAsset.height = fp.height
-            updatedAsset.fileSize = finalSize
-
-            let exportRoot = URL(fileURLWithPath: affinityExportPath, isDirectory: true)
-            AffinitySyncEngine.refreshUnmodifiedSyncedCopies(for: updatedAsset, exportRoot: exportRoot)
-
-            ThumbnailCache.shared.invalidate(key: asset.id)
-            lastSeenVaultSignatures[asset.id] = ThumbnailCache.fileSignature(for: destURL)
-            reloadAll()
-            if quickLookAsset?.id == asset.id {
-                quickLookAsset = self.asset(forId: asset.id)
-            }
-            ThumbnailCache.postChangeNotification(
-                assetIds: [asset.id],
-                filePaths: [asset.filePath, destURL.path]
-            )
-            showToast("Replaced '\(destURL.lastPathComponent)' — tags & Story placements preserved.")
-        } catch {
-            try? fm.removeItem(at: tempCopy)
-            showToast("Replace failed: \(error.localizedDescription)")
-        }
-    }
-
-    public func syncExternalFileChanges(silentIfNone: Bool = true, force: Bool = false) {
-        guard !isSyncingExternalChanges else { return }
-        if !force && Date().timeIntervalSince(lastExternalSyncTime) < 0.8 {
-            return
-        }
-
-        isSyncingExternalChanges = true
-        isRefreshingExternalChanges = true
-        lastExternalSyncTime = Date()
-
-        let currentAssets = assets
-        let currentChars = characters
-        let currentProject = selectedProject
-        let exportRoot = URL(fileURLWithPath: affinityExportPath, isDirectory: true)
-        let shouldEmbed = autoEmbedMetadataOnCommit
-        let knownSigs = lastSeenVaultSignatures
-        let repo = repository
-
-        Task {
-            let outcome = await Task.detached(priority: .userInitiated) {
-                () -> (pulledIds: Set<String>, vaultEditedIds: Set<String>, changedPaths: Set<String>, updatedSigs: [String: String]) in
-                let fm = FileManager.default
-
-                // Phase A: Pull diverged Affinity folder edits back into the Vault
-                let phaseA: (pulledIds: Set<String>, changedPaths: Set<String>, updatedSigs: [String: String])
-                if let project = currentProject {
-                    phaseA = Self.pullDivergedAffinityEdits(
-                        project: project,
-                        exportRoot: exportRoot,
-                        assets: currentAssets,
-                        characters: currentChars,
-                        shouldEmbed: shouldEmbed,
-                        repository: repo
-                    )
-                } else {
-                    phaseA = ([], [], [:])
-                }
-
-                // Phase B: Scan direct Vault file modifications
-                let charsById = Dictionary(uniqueKeysWithValues: currentChars.map { ($0.id, $0.name) })
-                var vaultEditedIds: Set<String> = []
-                var changedPaths = phaseA.changedPaths
-                var updatedSigs = phaseA.updatedSigs
-
-                for asset in currentAssets where !phaseA.pulledIds.contains(asset.id) {
-                    guard fm.fileExists(atPath: asset.filePath) else { continue }
-                    let sig = ThumbnailCache.fileSignature(for: asset.fileURL)
-                    updatedSigs[asset.id] = sig
-
-                    let candidateChanged: Bool
-                    if let prev = knownSigs[asset.id] {
-                        candidateChanged = (prev != sig)
-                    } else if let stat = AffinitySyncEngine.fileStat(url: asset.fileURL) {
-                        candidateChanged = (stat.size != asset.fileSize) || (Double(stat.mtimeMs) / 1000.0 > asset.updatedAt + 0.5)
-                    } else {
-                        candidateChanged = false
-                    }
-
-                    guard candidateChanged,
-                          AffinitySyncEngine.isReadableImage(url: asset.fileURL),
-                          let diskSha = try? ImageIntegrityEngine.computeFileSHA256(url: asset.fileURL),
-                          diskSha != asset.currentSha256 else {
-                        continue
-                    }
-
-                    let fp = ImageIntegrityEngine.computePixelFingerprint(url: asset.fileURL)
-                    if shouldEmbed {
-                        let existingMeta = ImageIntegrityEngine.extractMetadata(from: asset.fileURL).embeddedMeta
-                        if existingMeta == nil || existingMeta?.id != asset.id || existingMeta?.pixelHash != fp.pixelHash {
-                            let charName = asset.characterId.flatMap { charsById[$0] }
-                            let payload = EmbeddedOmniVaultMetadata(
-                                id: asset.id,
-                                character: charName,
-                                tags: asset.tags,
-                                pixelHash: fp.pixelHash
-                            )
-                            _ = ImageIntegrityEngine.embedMetadata(into: asset.fileURL, payload: payload)
-                        }
-                    }
-
-                    let finalSha = (try? ImageIntegrityEngine.computeFileSHA256(url: asset.fileURL)) ?? diskSha
-                    let finalSize = AffinitySyncEngine.fileStat(url: asset.fileURL)?.size ?? fp.fileSize
-                    do {
-                        try repo.updateAssetFileMetrics(
-                            assetId: asset.id,
-                            filename: asset.filename,
-                            filePath: asset.filePath,
-                            fileExtension: asset.fileExtension,
-                            currentSha256: finalSha,
-                            pixelHash: fp.pixelHash,
-                            dhash: fp.dhash,
-                            width: fp.width,
-                            height: fp.height,
-                            fileSize: finalSize
-                        )
-                        var updatedAsset = asset
-                        updatedAsset.currentSha256 = finalSha
-                        updatedAsset.pixelHash = fp.pixelHash
-                        updatedAsset.dhash = fp.dhash
-                        updatedAsset.width = fp.width
-                        updatedAsset.height = fp.height
-                        updatedAsset.fileSize = finalSize
-                        AffinitySyncEngine.refreshUnmodifiedSyncedCopies(for: updatedAsset, exportRoot: exportRoot)
-
-                        ThumbnailCache.shared.invalidate(key: asset.id)
-                        vaultEditedIds.insert(asset.id)
-                        changedPaths.insert(asset.filePath)
-                        updatedSigs[asset.id] = ThumbnailCache.fileSignature(for: asset.fileURL)
-                    } catch {
-                        continue
-                    }
-                }
-
-                return (phaseA.pulledIds, vaultEditedIds, changedPaths, updatedSigs)
-            }.value
-
-            for (k, v) in outcome.updatedSigs {
-                lastSeenVaultSignatures[k] = v
-            }
-            isSyncingExternalChanges = false
-            isRefreshingExternalChanges = false
-
-            let allChangedIds = outcome.pulledIds.union(outcome.vaultEditedIds)
-            if !allChangedIds.isEmpty {
-                reloadAll()
-                if let ql = quickLookAsset, allChangedIds.contains(ql.id) {
-                    quickLookAsset = asset(forId: ql.id)
-                }
-                ThumbnailCache.postChangeNotification(assetIds: allChangedIds, filePaths: outcome.changedPaths)
-
-                if !outcome.pulledIds.isEmpty && !outcome.vaultEditedIds.isEmpty {
-                    showToast("Synced \(outcome.pulledIds.count) Affinity edit(s) & refreshed \(outcome.vaultEditedIds.count) Vault image(s).")
-                } else if !outcome.pulledIds.isEmpty {
-                    showToast("Synced \(outcome.pulledIds.count) edit(s) from Affinity into Vault.")
-                } else {
-                    showToast("Refreshed \(outcome.vaultEditedIds.count) externally modified image(s).")
-                }
-            } else if !silentIfNone {
-                ThumbnailCache.postChangeNotification(assetIds: nil, filePaths: nil)
-                showToast("All images up to date.")
-            }
-        }
-    }
-
-    nonisolated private static func pullDivergedAffinityEdits(
-        project: ComicProject,
-        exportRoot: URL,
-        assets: [VaultAsset],
-        characters: [VaultCharacter],
-        shouldEmbed: Bool,
-        repository: VaultRepository
-    ) -> (pulledIds: Set<String>, changedPaths: Set<String>, updatedSigs: [String: String]) {
-        let fm = FileManager.default
-        let assetsById = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
-        let charsById = Dictionary(uniqueKeysWithValues: characters.map { ($0.id, $0.name) })
-        let diverged = AffinitySyncEngine.detectDivergedEdits(
-            exportRoot: exportRoot,
-            project: project,
-            assetsById: assetsById
-        )
-
-        var pulledIds: Set<String> = []
-        var changedPaths: Set<String> = []
-        var updatedSigs: [String: String] = [:]
-
-        for edit in diverged {
-            guard let asset = assetsById[edit.assetId] else { continue }
-            let vaultDir = asset.fileURL.deletingLastPathComponent()
-            try? fm.createDirectory(at: vaultDir, withIntermediateDirectories: true)
-            let ext = asset.fileURL.pathExtension
-            let tempCopy = vaultDir.appendingPathComponent(".\(UUID().uuidString)_pull.\(ext)")
-
-            do {
-                try fm.copyItem(at: edit.affinityFileURL, to: tempCopy)
-                if fm.fileExists(atPath: asset.filePath) {
-                    _ = try fm.replaceItemAt(asset.fileURL, withItemAt: tempCopy)
-                } else {
-                    try fm.moveItem(at: tempCopy, to: asset.fileURL)
-                }
-
-                let fp = ImageIntegrityEngine.computePixelFingerprint(url: asset.fileURL)
-                if shouldEmbed {
-                    let charName = asset.characterId.flatMap { charsById[$0] }
-                    let payload = EmbeddedOmniVaultMetadata(
-                        id: asset.id,
-                        character: charName,
-                        tags: asset.tags,
-                        pixelHash: fp.pixelHash
-                    )
-                    _ = ImageIntegrityEngine.embedMetadata(into: asset.fileURL, payload: payload)
-                }
-
-                let finalSha = (try? ImageIntegrityEngine.computeFileSHA256(url: asset.fileURL)) ?? edit.affinitySha256
-                let finalSize = AffinitySyncEngine.fileStat(url: asset.fileURL)?.size ?? fp.fileSize
-                try repository.updateAssetFileMetrics(
-                    assetId: asset.id,
-                    filename: asset.filename,
-                    filePath: asset.filePath,
-                    fileExtension: asset.fileExtension,
-                    currentSha256: finalSha,
-                    pixelHash: fp.pixelHash,
-                    dhash: fp.dhash,
-                    width: fp.width,
-                    height: fp.height,
-                    fileSize: finalSize
-                )
-
-                AffinitySyncEngine.recordPulledEdit(
-                    edit,
-                    exportRoot: exportRoot,
-                    vaultFilePath: asset.fileURL.path
-                )
-                ThumbnailCache.shared.invalidate(key: asset.id)
-                pulledIds.insert(asset.id)
-                changedPaths.insert(asset.filePath)
-                updatedSigs[asset.id] = ThumbnailCache.fileSignature(for: asset.fileURL)
-            } catch {
-                try? fm.removeItem(at: tempCopy)
-            }
-        }
-
-        return (pulledIds, changedPaths, updatedSigs)
-    }
-
-    @discardableResult
-    private func pullDivergedAffinityEditsNow() -> Int {
-        guard let project = selectedProject else { return 0 }
-        let exportRoot = URL(fileURLWithPath: affinityExportPath, isDirectory: true)
-        let res = Self.pullDivergedAffinityEdits(
-            project: project,
-            exportRoot: exportRoot,
-            assets: assets,
-            characters: characters,
-            shouldEmbed: autoEmbedMetadataOnCommit,
-            repository: repository
-        )
-        for (k, v) in res.updatedSigs {
-            lastSeenVaultSignatures[k] = v
-        }
-        if !res.pulledIds.isEmpty {
-            reloadAll()
-            if let ql = quickLookAsset, res.pulledIds.contains(ql.id) {
-                quickLookAsset = asset(forId: ql.id)
-            }
-            ThumbnailCache.postChangeNotification(assetIds: res.pulledIds, filePaths: res.changedPaths)
-        }
-        return res.pulledIds.count
-    }
-
-    public func syncChapterToAffinity(_ chapter: StoryChapter) {
-        let pulledCount = pullDivergedAffinityEditsNow()
-        guard let project = selectedProject,
-              let chapterIndex = storyChapters.firstIndex(where: { $0.id == chapter.id }) else { return }
-        let exportRoot = URL(fileURLWithPath: affinityExportPath, isDirectory: true)
-        let chBeats = beats(forChapterId: chapter.id)
-        let placementsByBeat = Dictionary(grouping: storyPlacements, by: \.beatId)
-        let assetsById = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
-
-        do {
-            let res = try AffinitySyncEngine.syncChapter(
-                exportRoot: exportRoot,
-                project: project,
-                chapter: chapter,
-                chapterIndex: chapterIndex,
-                beats: chBeats,
-                placementsByBeat: placementsByBeat,
-                assetsById: assetsById
-            )
-            let pullNote = pulledCount > 0 ? " (pulled \(pulledCount) Affinity edit\(pulledCount == 1 ? "" : "s") first)" : ""
-            showToast("Synced \(res.syncedCount) images to \(res.folderURL.lastPathComponent)\(pullNote).")
-        } catch {
-            showToast("Affinity sync error: \(error.localizedDescription)")
-        }
-    }
-
-    public func syncAllChaptersToAffinity() {
-        let pulledCount = pullDivergedAffinityEditsNow()
-        guard let project = selectedProject, !storyChapters.isEmpty else {
-            showToast("No chapters to sync yet.")
-            return
-        }
-        let exportRoot = URL(fileURLWithPath: affinityExportPath, isDirectory: true)
-        let placementsByBeat = Dictionary(grouping: storyPlacements, by: \.beatId)
-        let assetsById = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
-
-        var totalSynced = 0
-        var chapterCount = 0
-        do {
-            for (idx, chapter) in storyChapters.enumerated() {
-                let res = try AffinitySyncEngine.syncChapter(
-                    exportRoot: exportRoot,
-                    project: project,
-                    chapter: chapter,
-                    chapterIndex: idx,
-                    beats: beats(forChapterId: chapter.id),
-                    placementsByBeat: placementsByBeat,
-                    assetsById: assetsById
-                )
-                totalSynced += res.syncedCount
-                chapterCount += 1
-            }
-            let pullNote = pulledCount > 0 ? " (pulled \(pulledCount) Affinity edit\(pulledCount == 1 ? "" : "s") first)" : ""
-            showToast("Synced \(totalSynced) images across \(chapterCount) chapter folder(s)\(pullNote).")
-        } catch {
-            showToast("Affinity sync error: \(error.localizedDescription)")
-        }
-    }
-
-    // MARK: - Finish Progress & Final Publish Exports
-
-    public var orderedStoryPages: [StoryPageEntry] {
-        let assetsById = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
-        return PublishExportEngine.buildOrderedStoryPages(
-            chapters: storyChapters,
-            beats: storyBeats,
-            placements: storyPlacements,
-            assetsById: assetsById
-        )
-    }
-
-    public var finishedStoryPlacementCount: Int {
-        orderedStoryPages.filter { $0.asset.isFinished }.count
-    }
-
-    public var unfinishedStoryPlacementCount: Int {
-        orderedStoryPages.filter { !$0.asset.isFinished }.count
-    }
-
-    public var selectedFinishPage: StoryPageEntry? {
-        if let pid = selectedFinishPlacementId,
-           let match = orderedStoryPages.first(where: { $0.id == pid }) {
-            return match
-        }
-        return orderedStoryPages.first
-    }
-
-    public func finishedCount(forChapterId chapterId: String) -> Int {
-        orderedStoryPages.filter { $0.chapter.id == chapterId && $0.asset.isFinished }.count
-    }
-
-    public func finishedCount(forBeatId beatId: String) -> Int {
-        orderedStoryPages.filter { $0.beat.id == beatId && $0.asset.isFinished }.count
-    }
-
-    public var preFlightReport: PreFlightReport {
-        let assetsById = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
-        return PublishExportEngine.buildPreFlightReport(
-            chapters: storyChapters,
-            beats: storyBeats,
-            placements: storyPlacements,
-            assetsById: assetsById
-        )
-    }
-
-    public var storyOverviewReport: StoryOverviewReport {
-        StoryOverviewEngine.buildReport(
-            chapters: storyChapters,
-            characters: characters,
-            orderedPages: orderedStoryPages
-        )
-    }
-
-    public var storyOpenGapsReport: StoryOpenGapsReport {
-        StoryOverviewEngine.buildOpenGapsReport(
-            chapters: storyChapters,
-            beats: storyBeats,
-            placements: storyPlacements
-        )
-    }
-
-    public func copyOpenGapsShotList() {
-        let report = storyOpenGapsReport
-        let text = report.renderShotListText(
-            projectName: selectedProject?.name ?? "Story",
-            filter: storyGapFilterMode
-        )
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        showToast("Copied Open Gaps shot list to clipboard.")
-    }
-
-    // MARK: - Story Overview Deep Analytics, Story Doctor & Motifs
-
-    public var storyComprehensiveAnalytics: StoryComprehensiveAnalytics {
-        StoryAnalyticsEngine.buildAnalytics(
-            projectName: selectedProject?.name ?? "Story",
-            chapters: storyChapters,
-            beats: storyBeats,
-            placements: storyPlacements,
-            characters: characters,
-            orderedPages: orderedStoryPages,
-            preFlightReport: preFlightReport,
-            motifs: storyMotifs,
-            dismissedFindingKeys: dismissedAuditKeys,
-            thresholds: storyAuditThresholds
-        )
-    }
-
-    public var storyTagMixForSelectedCategory: [StoryCategoryChapterMix] {
-        StoryAnalyticsEngine.buildTagMix(
-            categoryId: storyPacingTagCategoryId,
-            chapters: storyChapters,
-            orderedPages: orderedStoryPages
-        )
-    }
-
-    public func createStoryMotif(
-        label: String,
-        matchTags: [String],
-        matchInNotesAndPrompts: Bool = true,
-        minPerChapter: Int? = nil,
-        maxPerChapter: Int? = nil,
-        maxGapChapters: Int? = 3
-    ) {
-        guard let project = selectedProject else { return }
-        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanTags = matchTags
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let finalLabel = cleanLabel.isEmpty ? (cleanTags.first ?? "") : cleanLabel
-        guard !finalLabel.isEmpty else {
-            showToast("Enter a motif name or at least one tag.")
-            return
-        }
-        let finalTags = cleanTags.isEmpty ? [finalLabel] : cleanTags
-        let rule = StoryMotifRule(
-            projectId: project.id,
-            label: finalLabel,
-            matchTags: finalTags,
-            matchInNotesAndPrompts: matchInNotesAndPrompts,
-            minPerChapter: minPerChapter,
-            maxPerChapter: maxPerChapter,
-            maxGapChapters: maxGapChapters
-        )
-        do {
-            try repository.upsertStoryMotif(rule)
-            reloadStory()
-            showToast("Added motif '\(rule.label)'.")
-        } catch {
-            showToast("Motif save error: \(error.localizedDescription)")
-        }
-    }
-
-    public func deleteStoryMotif(_ motif: StoryMotifRule) {
-        do {
-            try repository.deleteStoryMotif(id: motif.id)
-            if case .motif(let mid, _) = storyOverviewSelection, mid == motif.id {
-                storyOverviewSelection = nil
-            }
-            reloadStory()
-            showToast("Removed motif '\(motif.label)'.")
-        } catch {
-            showToast("Motif delete error: \(error.localizedDescription)")
-        }
-    }
-
-    public func setAuditFindingDismissed(_ findingKey: String, dismissed: Bool) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.setAuditFindingDismissed(projectId: projectId, findingKey: findingKey, dismissed: dismissed)
-            if dismissed {
-                dismissedAuditKeys.insert(findingKey)
-                showToast("Marked intentional / ignored.")
-            } else {
-                dismissedAuditKeys.remove(findingKey)
-                showToast("Restored Story Doctor finding.")
-            }
-        } catch {
-            showToast("Dismiss error: \(error.localizedDescription)")
-        }
-    }
-
-    public func restoreAllDismissedAuditFindings() {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.clearDismissedAuditKeys(projectId: projectId)
-            dismissedAuditKeys.removeAll()
-            storyDoctorShowDismissed = false
-            showToast("Restored all dismissed Story Doctor findings.")
-        } catch {
-            showToast("Restore findings error: \(error.localizedDescription)")
-        }
-    }
-
-    public func resetStoryAuditThresholds() {
-        storyAuditThresholds = .default
-        showToast("Reset Story Doctor thresholds to defaults.")
-    }
-
-    public func renderedFullStoryAuditReport() -> String {
-        let overview = storyOverviewReport
-        let gaps = storyOpenGapsReport
-        let analytics = storyComprehensiveAnalytics
-        return StoryAnalyticsEngine.renderFullAuditMarkdownReport(
-            projectName: selectedProject?.name ?? "Story",
-            analytics: analytics,
-            overviewReport: overview,
-            openGapsReport: gaps
-        )
-    }
-
-    public func copyFullStoryAuditReport() {
-        let md = renderedFullStoryAuditReport()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(md, forType: .string)
-        showToast("Copied full Story Audit report (Markdown).")
-    }
-
-    public func exportFullStoryAuditReportMarkdown() {
-        let nameSlug = ImageIntegrityEngine.slugify(selectedProject?.name ?? "story")
-        let defaultName = (nameSlug.isEmpty ? "story" : nameSlug) + "_audit_report.md"
-        saveMarkdownReport(
-            defaultFilename: defaultName,
-            title: "Export Full Story Audit Report (.md)",
-            markdown: renderedFullStoryAuditReport()
-        )
-    }
-
-    // MARK: - Story Quotas Report & CRUD
-
-    public var storyQuotaReport: StoryQuotaReport {
-        StoryQuotaEngine.buildReport(
-            chapters: storyChapters,
-            beats: storyBeats,
-            placements: storyPlacements,
-            assets: assets,
-            characters: characters,
-            quotas: storyQuotas,
-            tagCategoryMap: tagCategoryMap
-        )
-    }
-
-    public func upsertStoryQuota(
-        chapterId: String?,
-        characterId: String?,
-        tagName: String?,
-        requiredCount: Int,
-        leadOnly: Bool = false,
-        note: String = "",
-        addToExisting: Bool = false
-    ) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            let saved = try repository.upsertStoryQuota(
-                projectId: projectId,
-                chapterId: chapterId,
-                characterId: characterId,
-                tagName: tagName,
-                requiredCount: requiredCount,
-                leadOnly: leadOnly,
-                note: note,
-                addToExisting: addToExisting
-            )
-            storyQuotas = try repository.fetchStoryQuotas(projectId: projectId)
-            if let saved {
-                selectedStoryQuotaId = saved.id
-            } else if let qid = selectedStoryQuotaId, !storyQuotas.contains(where: { $0.id == qid }) {
-                selectedStoryQuotaId = nil
-            }
-            showToast(saved == nil ? "Removed Story quota." : "Saved Story quota rule.")
-        } catch {
-            showToast("Story quota save error: \(error.localizedDescription)")
-        }
-    }
-
-    public func updateStoryQuota(
-        id: String,
-        requiredCount: Int,
-        leadOnly: Bool? = nil,
-        note: String? = nil
-    ) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.updateStoryQuota(
-                id: id,
-                requiredCount: requiredCount,
-                leadOnly: leadOnly,
-                note: note
-            )
-            storyQuotas = try repository.fetchStoryQuotas(projectId: projectId)
-            if let qid = selectedStoryQuotaId, !storyQuotas.contains(where: { $0.id == qid }) {
-                selectedStoryQuotaId = nil
-            }
-            showToast(requiredCount <= 0 ? "Removed Story quota." : "Updated Story quota.")
-        } catch {
-            showToast("Story quota update error: \(error.localizedDescription)")
-        }
-    }
-
-    public func deleteStoryQuota(id: String) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.deleteStoryQuota(id: id)
-            storyQuotas = try repository.fetchStoryQuotas(projectId: projectId)
-            if selectedStoryQuotaId == id {
-                selectedStoryQuotaId = nil
-            }
-            showToast("Deleted Story quota.")
-        } catch {
-            showToast("Story quota delete error: \(error.localizedDescription)")
-        }
-    }
-
-    public func clearStoryQuotas() {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.clearStoryQuotas(projectId: projectId)
-            storyQuotas = []
-            selectedStoryQuotaId = nil
-            showToast("Cleared all Story quotas for this project.")
-        } catch {
-            showToast("Clear quotas error: \(error.localizedDescription)")
-        }
-    }
-
-    public func copyStoryQuotasReport() {
-        let md = StoryQuotaEngine.renderMarkdownReport(
-            projectName: selectedProject?.name ?? "Story",
-            report: storyQuotaReport
-        )
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(md, forType: .string)
-        showToast("Copied Story Quotas report (Markdown).")
-    }
-
-    public func exportStoryQuotasReportMarkdown() {
-        let nameSlug = ImageIntegrityEngine.slugify(selectedProject?.name ?? "story")
-        let defaultName = (nameSlug.isEmpty ? "story" : nameSlug) + "_quotas_report.md"
-        let md = StoryQuotaEngine.renderMarkdownReport(
-            projectName: selectedProject?.name ?? "Story",
-            report: storyQuotaReport
-        )
-        saveMarkdownReport(
-            defaultFilename: defaultName,
-            title: "Export Story Quotas Report (.md)",
-            markdown: md
-        )
-    }
-
-    public func openVaultForStoryQuota(_ item: StoryQuotaProgressItem, navState: NavigationState) {
-        openVaultAssetsFiltered(
-            navState: navState,
-            characterId: item.quota.characterId,
-            tagName: item.quota.tagName,
-            storyUsage: .unassigned,
-            assetIds: item.quota.leadOnly ? Set(item.unusedVaultCandidateIds) : nil
-        )
-    }
-
-    // MARK: - Vault Overview Analytics, Duplicates & Tag Hygiene
-
-    public var vaultComprehensiveAnalytics: VaultComprehensiveAnalytics {
-        VaultOverviewEngine.buildAnalytics(
-            assets: assets,
-            characters: characters,
-            tags: tags,
-            healthReport: vaultHealthReport,
-            dismissedDuplicateKeys: dismissedDuplicateClusterKeys,
-            duplicateSensitivity: vaultDuplicateSensitivity,
-            thresholds: vaultAuditThresholds
-        )
-    }
-
-    public func ensureInitialVaultHealthScanIfNeeded() {
-        guard !hasAutoScannedVaultHealthForCurrentProject,
-              vaultHealthReport == nil,
-              !isScanningVaultHealth,
-              !assets.isEmpty else { return }
-        hasAutoScannedVaultHealthForCurrentProject = true
-        runVaultHealthScan()
-    }
-
-    public func resetVaultAuditThresholds() {
-        vaultAuditThresholds = .default
-        showToast("Reset Vault Overview thresholds to defaults.")
-    }
-
-    public func setDuplicateClusterDismissed(clusterKey: String, dismissed: Bool) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.setDuplicateClusterDismissed(projectId: projectId, clusterKey: clusterKey, dismissed: dismissed)
-            dismissedDuplicateClusterKeys = try repository.fetchDismissedDuplicateClusterKeys(projectId: projectId)
-            if dismissed && !vaultDuplicatesShowDismissed,
-               case .duplicateCluster(let selectedKey) = vaultOverviewSelection,
-               selectedKey == clusterKey {
-                vaultOverviewSelection = nil
-            }
-            showToast(dismissed ? "Marked cluster as 'Not a Duplicate'." : "Restored duplicate cluster.")
-        } catch {
-            showToast("Cluster update error: \(error.localizedDescription)")
-        }
-    }
-
-    public func clearDismissedDuplicateClusters() {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.clearDismissedDuplicateClusterKeys(projectId: projectId)
-            dismissedDuplicateClusterKeys.removeAll()
-            vaultDuplicatesShowDismissed = false
-            showToast("Restored all dismissed duplicate clusters.")
-        } catch {
-            showToast("Restore clusters error: \(error.localizedDescription)")
-        }
-    }
-
-    public func mergeTag(source: String, into target: String) {
-        do {
-            let outcome = try repository.mergeTag(sourceName: source, targetName: target)
-            if filterTags.contains(where: { $0.caseInsensitiveCompare(source) == .orderedSame }) {
-                filterTags = Set(filterTags.filter { $0.caseInsensitiveCompare(source) != .orderedSame })
-                filterTags.insert(target)
-            }
-            if triagePresetTags.contains(where: { $0.caseInsensitiveCompare(source) == .orderedSame }) {
-                triagePresetTags = Set(triagePresetTags.filter { $0.caseInsensitiveCompare(source) != .orderedSame })
-                triagePresetTags.insert(target)
-            }
-            if case .tagMergeCandidate(let src, _) = vaultOverviewSelection,
-               src.caseInsensitiveCompare(source) == .orderedSame {
-                vaultOverviewSelection = nil
-            } else if case .tagDetail(let detailTag) = vaultOverviewSelection,
-                      detailTag.caseInsensitiveCompare(source) == .orderedSame {
-                vaultOverviewSelection = .tagDetail(tagName: target)
-            }
-
-            reloadAll()
-            let affectedSet = Set(outcome.affectedAssetIds)
-            if !affectedSet.isEmpty {
-                reembedMetadataForAssets(ids: affectedSet)
-            }
-            showToast("Merged '#\(source)' → '#\(target)' across \(outcome.affectedAssetIds.count) image(s).")
-        } catch {
-            showToast("Tag merge error: \(error.localizedDescription)")
-        }
-    }
-
-    public func deleteAllUnusedCustomTags() {
-        do {
-            let deletedCount = try repository.deleteUnusedCustomTags()
-            reloadAll()
-            if deletedCount > 0 {
-                showToast("Deleted \(deletedCount) unused custom tag(s).")
-            } else {
-                showToast("No unused custom tags found.")
-            }
-        } catch {
-            showToast("Tag cleanup error: \(error.localizedDescription)")
-        }
-    }
-
-    public func renderedVaultAuditReport() -> String {
-        VaultOverviewEngine.renderVaultAuditMarkdownReport(
-            projectName: selectedProject?.name ?? "Vault",
-            analytics: vaultComprehensiveAnalytics
-        )
-    }
-
-    public func copyVaultAuditReport() {
-        let md = renderedVaultAuditReport()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(md, forType: .string)
-        showToast("Copied Vault Overview report (Markdown).")
-    }
-
-    public func exportVaultAuditReportMarkdown() {
-        let nameSlug = ImageIntegrityEngine.slugify(selectedProject?.name ?? "vault")
-        let defaultName = (nameSlug.isEmpty ? "vault" : nameSlug) + "_overview_report.md"
-        saveMarkdownReport(
-            defaultFilename: defaultName,
-            title: "Export Vault Overview Report (.md)",
-            markdown: renderedVaultAuditReport()
-        )
-    }
-
-    // MARK: - Characters Overview & Tag Quotas
-
-    public var characterQuotaOverviewReport: CharacterQuotaOverviewReport {
-        CharacterQuotaEngine.buildReport(
-            characters: characters,
-            assets: assets,
-            quotas: characterTagQuotas,
-            tagCategoryMap: tagCategoryMap,
-            scope: characterQuotaCountScope,
-            leadOnly: characterQuotaLeadOnly
-        )
-    }
-
-    private func sanitizeCharacterOverviewSelection() {
-        let report = characterQuotaOverviewReport
-        if case .category(let catId) = characterOverviewActiveTab,
-           report.categorySummary(categoryId: catId) == nil {
-            characterOverviewActiveTab = .allQuotas
-        }
-        guard let sel = characterOverviewSelection else { return }
-        switch sel {
-        case .quotaCell(let cid, let tag):
-            if report.status(characterId: cid, tagName: tag) == nil {
-                characterOverviewSelection = nil
-            }
-        case .characterSummary(let cid):
-            if !characters.contains(where: { $0.id == cid }) {
-                characterOverviewSelection = nil
-            }
-        case .categorySummary(let catId):
-            if report.categorySummary(categoryId: catId) == nil {
-                characterOverviewSelection = nil
-            }
-        }
-    }
-
-    public func setCharacterTagQuota(characterId: String, tagName: String, requiredCount: Int) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            try repository.setCharacterTagQuota(
-                projectId: projectId,
-                characterId: characterId,
-                tagName: tagName,
-                requiredCount: requiredCount
-            )
-            characterTagQuotas = try repository.fetchCharacterTagQuotas(projectId: projectId)
-            sanitizeCharacterOverviewSelection()
-        } catch {
-            showToast("Quota update error: \(error.localizedDescription)")
-        }
-    }
-
-    public func batchSetCharacterTagQuotas(
-        characterIds: [String],
-        tagCounts: [(tagName: String, requiredCount: Int)]
-    ) {
-        guard let projectId = selectedProject?.id,
-              !characterIds.isEmpty,
-              !tagCounts.isEmpty else { return }
-        do {
-            try repository.batchSetCharacterTagQuotas(
-                projectId: projectId,
-                characterIds: characterIds,
-                tagCounts: tagCounts
-            )
-            characterTagQuotas = try repository.fetchCharacterTagQuotas(projectId: projectId)
-            sanitizeCharacterOverviewSelection()
-            let setCount = tagCounts.filter { $0.requiredCount > 0 }.count
-            let clearCount = tagCounts.filter { $0.requiredCount <= 0 }.count
-            if setCount > 0 && clearCount > 0 {
-                showToast("Saved \(setCount) quota(s) & removed \(clearCount) for \(characterIds.count) character(s).")
-            } else if setCount > 0 {
-                showToast("Saved \(setCount) tag quota(s) for \(characterIds.count) character(s).")
-            } else {
-                showToast("Cleared \(clearCount) quota(s) for \(characterIds.count) character(s).")
-            }
-        } catch {
-            showToast("Quota save error: \(error.localizedDescription)")
-        }
-    }
-
-    public func copyCharacterTagQuotas(
-        from sourceCharacterId: String,
-        to targetCharacterIds: [String],
-        replaceExisting: Bool
-    ) {
-        guard let projectId = selectedProject?.id else { return }
-        do {
-            let copied = try repository.copyCharacterTagQuotas(
-                projectId: projectId,
-                fromCharacterId: sourceCharacterId,
-                toCharacterIds: targetCharacterIds,
-                replaceExisting: replaceExisting
-            )
-            characterTagQuotas = try repository.fetchCharacterTagQuotas(projectId: projectId)
-            sanitizeCharacterOverviewSelection()
-            showToast("Copied \(copied) tag quota rule(s).")
-        } catch {
-            showToast("Copy quota error: \(error.localizedDescription)")
-        }
-    }
-
-    public func copyCharacterMissingQuotaShotList() {
-        let list = CharacterQuotaEngine.renderMissingShotList(
-            projectName: selectedProject?.name ?? "Characters",
-            report: characterQuotaOverviewReport
-        )
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(list, forType: .string)
-        showToast("Copied missing character render shot list.")
-    }
-
-    public func exportCharacterQuotaReportMarkdown() {
-        let nameSlug = ImageIntegrityEngine.slugify(selectedProject?.name ?? "characters")
-        let defaultName = (nameSlug.isEmpty ? "characters" : nameSlug) + "_quotas_report.md"
-        let md = CharacterQuotaEngine.renderQuotaMarkdownReport(
-            projectName: selectedProject?.name ?? "Characters",
-            report: characterQuotaOverviewReport
-        )
-        saveMarkdownReport(
-            defaultFilename: defaultName,
-            title: "Export Character Quotas Report (.md)",
-            markdown: md
-        )
-    }
-
-    private func saveMarkdownReport(defaultFilename: String, title: String, markdown: String) {
-        let panel = NSSavePanel()
-        panel.title = title
-        panel.nameFieldStringValue = defaultFilename
-        if let mdType = UTType(filenameExtension: "md") {
-            panel.allowedContentTypes = [mdType, .plainText]
-        } else {
-            panel.allowedContentTypes = [.plainText]
-        }
-        guard panel.runModal() == .OK, let destURL = panel.url else { return }
-
-        do {
-            try markdown.write(to: destURL, atomically: true, encoding: .utf8)
-            showToast("Saved '\(destURL.lastPathComponent)'.")
-        } catch {
-            showToast("Report export error: \(error.localizedDescription)")
-        }
-    }
-
-    public func toggleAssetFinished(_ asset: VaultAsset) {
-        let nextStage: WorkflowStage? = asset.isFinished ? nil : .ready
-        setWorkflowStage(nextStage, forAssetIds: [asset.id])
-    }
-
-    public func markChapterFinished(_ chapter: StoryChapter, finished: Bool) {
-        let chPages = orderedStoryPages.filter { $0.chapter.id == chapter.id }
-        let assetIds = Set(chPages.map(\.asset.id))
-        guard !assetIds.isEmpty else {
-            showToast("No placed pages in '\(chapter.title)'.")
-            return
-        }
-        setWorkflowStage(finished ? .ready : nil, forAssetIds: assetIds)
-    }
-
-    public var availablePublishICCProfiles: [PublishICCProfileOption] {
-        var options = PublishICCProfileOption.discoverCMYKProfiles()
-        for custom in customPublishICCProfiles where !options.contains(where: { $0.id == custom.id }) {
-            options.append(custom)
-        }
-        return options
-    }
-
-    public func attachAffinityFile(to chapter: StoryChapter, url: URL) {
-        let ext = url.pathExtension.lowercased()
-        let allowedExts = Set(["afpub", "afdesign", "afphoto"])
-        guard allowedExts.contains(ext) else {
-            showToast("Unsupported Affinity file '.\(ext)'. Use .afpub, .afdesign, or .afphoto.")
-            return
-        }
-        let stdPath = url.standardizedFileURL.path
-        guard FileManager.default.fileExists(atPath: stdPath) else {
-            showToast("Affinity file does not exist on disk.")
-            return
-        }
-        do {
-            try repository.setChapterAffinityFile(chapterId: chapter.id, filePath: stdPath)
-            reloadStory()
-            publishMergeErrorMessage = nil
-            showToast("Linked '\(url.lastPathComponent)' to '\(chapter.title)'.")
-        } catch {
-            showToast("Could not link Affinity file: \(error.localizedDescription)")
-        }
-    }
-
-    public func chooseAffinityFile(for chapter: StoryChapter) {
-        let panel = NSOpenPanel()
-        panel.title = "Link Affinity Project for '\(chapter.title)'"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        let types = ["afpub", "afdesign", "afphoto"].compactMap { UTType(filenameExtension: $0) }
-        if !types.isEmpty {
-            panel.allowedContentTypes = types
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            attachAffinityFile(to: chapter, url: url)
-        }
-    }
-
-    public func unlinkAffinityFile(from chapter: StoryChapter) {
-        do {
-            try repository.setChapterAffinityFile(chapterId: chapter.id, filePath: nil)
-            reloadStory()
-            showToast("Unlinked Affinity file from '\(chapter.title)'.")
-        } catch {
-            showToast("Unlink error: \(error.localizedDescription)")
-        }
-    }
-
-    public func openChapterAffinityFile(_ chapter: StoryChapter) {
-        guard let path = chapter.affinityFilePath, !path.isEmpty else {
-            showToast("No Affinity file linked for '\(chapter.title)'.")
-            return
-        }
-        let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            showToast("Linked Affinity file not found on disk: \(url.lastPathComponent)")
-            return
-        }
-        if let custom = customExternalEditorApp {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            NSWorkspace.shared.open([url], withApplicationAt: custom.url, configuration: config) { [weak self] _, error in
-                if let error {
-                    Task { @MainActor [weak self] in
-                        self?.showToast("Could not open in \(custom.name): \(error.localizedDescription)")
-                    }
-                }
-            }
-        } else {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    public func attachChapterPDF(to chapter: StoryChapter, url: URL) {
-        guard url.pathExtension.lowercased() == "pdf" else {
-            showToast("Please select a .pdf file for '\(chapter.title)'.")
-            return
-        }
-        let stdURL = url.standardizedFileURL
-        guard FileManager.default.fileExists(atPath: stdURL.path) else {
-            showToast("PDF file not found on disk.")
-            return
-        }
-        guard let pdfDoc = PDFDocument(url: stdURL), pdfDoc.pageCount > 0 else {
-            showToast("'\(url.lastPathComponent)' could not be read as a valid multi-page PDF.")
-            return
-        }
-
-        do {
-            let finalPath: String
-            if copyImportedChapterPDFs, let project = selectedProject {
-                let fm = FileManager.default
-                let projSlug = ImageIntegrityEngine.slugify(project.name)
-                let dirSlug = projSlug.isEmpty ? project.id : projSlug
-                let pdfDir = URL(fileURLWithPath: managedVaultPath, isDirectory: true)
-                    .appendingPathComponent(dirSlug, isDirectory: true)
-                    .appendingPathComponent("Chapter_PDFs", isDirectory: true)
-                try fm.createDirectory(at: pdfDir, withIntermediateDirectories: true)
-
-                let chIdx = storyChapters.firstIndex(where: { $0.id == chapter.id }) ?? 0
-                let baseName = AffinitySyncEngine.chapterFolderName(chapter: chapter, chapterIndex: chIdx)
-                let destURL = pdfDir.appendingPathComponent("\(baseName).pdf").standardizedFileURL
-
-                if destURL.path != stdURL.path {
-                    if fm.fileExists(atPath: destURL.path) {
-                        try fm.removeItem(at: destURL)
-                    }
-                    try fm.copyItem(at: stdURL, to: destURL)
-                }
-                finalPath = destURL.path
-            } else {
-                finalPath = stdURL.path
-            }
-
-            try repository.setChapterPdfFile(chapterId: chapter.id, filePath: finalPath)
-            reloadStory()
-            publishMergeErrorMessage = nil
-            showToast("Attached PDF (\(pdfDoc.pageCount) pages) to '\(chapter.title)'.")
-        } catch {
-            showToast("Could not attach PDF: \(error.localizedDescription)")
-        }
-    }
-
-    public func chooseChapterPDF(for chapter: StoryChapter) {
-        let panel = NSOpenPanel()
-        panel.title = "Attach Finished PDF for '\(chapter.title)'"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.pdf]
-        if panel.runModal() == .OK, let url = panel.url {
-            attachChapterPDF(to: chapter, url: url)
-        }
-    }
-
-    public func unlinkChapterPDF(from chapter: StoryChapter) {
-        do {
-            try repository.setChapterPdfFile(chapterId: chapter.id, filePath: nil)
-            reloadStory()
-            publishMergeErrorMessage = nil
-            showToast("Removed PDF link from '\(chapter.title)'.")
-        } catch {
-            showToast("Remove PDF error: \(error.localizedDescription)")
-        }
-    }
-
-    public func openChapterPDF(_ chapter: StoryChapter) {
-        guard let path = chapter.chapterPdfPath, !path.isEmpty else {
-            showToast("No PDF attached for '\(chapter.title)'.")
-            return
-        }
-        let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            showToast("Attached PDF not found on disk: \(url.lastPathComponent)")
-            return
-        }
-        NSWorkspace.shared.open(url)
-    }
-
-    public func chooseCustomICCProfile() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Optional CMYK ICC Profile"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        let types = ["icc", "icm"].compactMap { UTType(filenameExtension: $0) }
-        if !types.isEmpty {
-            panel.allowedContentTypes = types
-        }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-
-        let stdPath = url.standardizedFileURL.path
-        let name = (url.lastPathComponent as NSString).deletingPathExtension
-        let option = PublishICCProfileOption.profile(name: name, path: stdPath)
-        if !availablePublishICCProfiles.contains(where: { $0.id == option.id }) {
-            customPublishICCProfiles.append(option)
-        }
-        selectedPublishICCProfile = option
-        showToast("Selected ICC profile: \(name)")
-    }
-
-    public func handleChapterPublishDrop(urls: [URL], onto chapter: StoryChapter) {
-        let affinityExts = Set(["afpub", "afdesign", "afphoto"])
-        var matchedAny = false
-
-        if let pdfURL = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
-            attachChapterPDF(to: chapter, url: pdfURL)
-            matchedAny = true
-        }
-        if let affURL = urls.first(where: { affinityExts.contains($0.pathExtension.lowercased()) }) {
-            attachAffinityFile(to: chapter, url: affURL)
-            matchedAny = true
-        }
-
-        if !matchedAny {
-            showToast("Drop a .pdf or Affinity (.afpub/.afdesign/.afphoto) file onto a chapter.")
-        }
-    }
-
-    public func mergeFinalBookPDF() {
-        guard let project = selectedProject else { return }
-        let reportSnapshot = preFlightReport
-
-        do {
-            _ = try PublishExportEngine.validateChaptersForPDFMerge(report: reportSnapshot)
-        } catch {
-            let msg = error.localizedDescription
-            publishMergeErrorMessage = msg
-            showToast(msg)
-            return
-        }
-
-        let panel = NSSavePanel()
-        panel.title = "Merge Chapter PDFs into Final Book PDF/X-1a"
-        let slug = ImageIntegrityEngine.slugify(project.name)
-        panel.nameFieldStringValue = (slug.isEmpty ? "comic" : slug) + "_PDFX1a.pdf"
-        panel.allowedContentTypes = [.pdf]
-        guard panel.runModal() == .OK, let destURL = panel.url else { return }
-
-        let iccProfile = selectedPublishICCProfile
-        let docTitle = project.name
-        publishMergeErrorMessage = nil
-        isExportingPublish = true
-
-        Task {
-            do {
-                let res = try await Task.detached(priority: .userInitiated) {
-                    try PublishExportEngine.mergeChapterPDFs(
-                        report: reportSnapshot,
-                        destinationPDFURL: destURL,
-                        iccProfile: iccProfile,
-                        documentTitle: docTitle
-                    )
-                }.value
-                isExportingPublish = false
-                lastPublishMergeResult = res
-                publishMergeErrorMessage = nil
-                let exportRecord = PublishExportRecord(
-                    projectId: project.id,
-                    outputPath: res.destinationURL.path,
-                    filename: res.destinationURL.lastPathComponent,
-                    mergedChapterCount: res.mergedChapterCount,
-                    totalPageCount: res.totalPageCount,
-                    fileSize: res.fileSize,
-                    iccProfileName: iccProfile.displayName,
-                    engineUsed: res.engineUsed
-                )
-                try? repository.insertPublishExportRecord(exportRecord)
-                publishExportHistory = (try? repository.fetchPublishExportHistory(projectId: project.id)) ?? publishExportHistory
-                revealInFinder(res.destinationURL)
-                showToast("Merged \(res.mergedChapterCount) chapters (\(res.totalPageCount) pages) via \(res.engineUsed).")
-            } catch {
-                isExportingPublish = false
-                let msg = error.localizedDescription
-                publishMergeErrorMessage = msg
-                showToast(msg)
-            }
-        }
-    }
-
-    // MARK: - Publication Planner, Cover & Print Specs & Export History
-
-    public var printSpecReport: PrintSpecReport {
-        let preFlight = preFlightReport
-        let autoTargetPages = preFlight.chapterSummaries.reduce(0) { $0 + max(0, $1.chapter.targetPages) }
-        let effectiveTargetPages = projectPublishPlan.targetPagesOverride.map { max(0, $0) }
-            ?? max(autoTargetPages, preFlight.totalPlaced)
-        return PrintSpecEngine.buildReport(
-            plan: projectPublishPlan,
-            preFlight: preFlight,
-            effectiveTargetPages: effectiveTargetPages
-        )
-    }
-
-    public var publishPlannerReport: PublishPlannerReport {
-        let preFlight = preFlightReport
-        let quotasReport = storyQuotaReport
-        let autoTargetPages = preFlight.chapterSummaries.reduce(0) { $0 + max(0, $1.chapter.targetPages) }
-        let effectiveTargetPages = projectPublishPlan.targetPagesOverride.map { max(0, $0) }
-            ?? max(autoTargetPages, preFlight.totalPlaced)
-        let specs = PrintSpecEngine.buildReport(
-            plan: projectPublishPlan,
-            preFlight: preFlight,
-            effectiveTargetPages: effectiveTargetPages
-        )
-        return PublishPlannerEngine.buildReport(
-            plan: projectPublishPlan,
-            settings: publishPlannerSettings,
-            preFlight: preFlight,
-            storyQuotaReport: quotasReport,
-            assets: assets,
-            printSpec: specs
-        )
-    }
-
-    public func updateProjectPublishPlan(_ mutate: (inout ProjectPublishPlan) -> Void) {
-        guard let projectId = selectedProject?.id else { return }
-        var copy = (projectPublishPlan.projectId == projectId)
-            ? projectPublishPlan
-            : ProjectPublishPlan.defaultPlan(for: projectId)
-        mutate(&copy)
-        copy.updatedAt = Date().timeIntervalSince1970
-        do {
-            try repository.upsertProjectPublishPlan(copy)
-            projectPublishPlan = copy
-        } catch {
-            showToast("Could not save publish plan: \(error.localizedDescription)")
-        }
-    }
-
-    public func resetPublishPlannerSettings() {
-        publishPlannerSettings = .default
-        showToast("Publication Planner defaults restored.")
-    }
-
-    public func clearProjectPlannerOverrides() {
-        updateProjectPublishPlan { plan in
-            plan.clearScheduleOverrides()
-        }
-        showToast("Cleared per-project schedule overrides; using global Planner defaults.")
-    }
-
-    public func setChapterLetteringProgress(
-        chapterId: String,
-        isComplete: Bool,
-        letteredPagesOverride: Int?
-    ) {
-        do {
-            try repository.setChapterLetteringProgress(
-                chapterId: chapterId,
-                isComplete: isComplete,
-                letteredPagesOverride: letteredPagesOverride
-            )
-            if let projectId = selectedProject?.id {
-                storyChapters = try repository.fetchChapters(projectId: projectId)
-            }
-        } catch {
-            showToast("Could not update chapter lettering progress: \(error.localizedDescription)")
-        }
-    }
-
-    public func chooseCoverAsset(for slot: CoverSlotKind) {
-        let panel = NSOpenPanel()
-        panel.title = "Attach \(slot.displayName)"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        var types: [UTType] = [.image, .pdf]
-        for ext in ["afpub", "afdesign", "afphoto"] {
-            if let ut = UTType(filenameExtension: ext) {
-                types.append(ut)
-            }
-        }
-        panel.allowedContentTypes = types
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let path = url.standardizedFileURL.path
-        updateProjectPublishPlan { plan in
-            switch slot {
-            case .fullWrap: plan.fullWrapCoverPath = path
-            case .front: plan.frontCoverPath = path
-            case .back: plan.backCoverPath = path
-            }
-        }
-        showToast("Linked \(slot.displayName): \(url.lastPathComponent)")
-    }
-
-    public func clearCoverAsset(for slot: CoverSlotKind) {
-        updateProjectPublishPlan { plan in
-            switch slot {
-            case .fullWrap: plan.fullWrapCoverPath = nil
-            case .front: plan.frontCoverPath = nil
-            case .back: plan.backCoverPath = nil
-            }
-        }
-        showToast("Cleared \(slot.displayName) attachment.")
-    }
-
-    public func copyPrintDimensionsToClipboard() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(printSpecReport.affinityCopySummary, forType: .string)
-        showToast("Copied trim, spine & full-wrap dimensions to clipboard.")
-    }
-
-    public func deletePublishExportRecord(_ record: PublishExportRecord) {
-        do {
-            try repository.deletePublishExportRecord(id: record.id)
-            publishExportHistory.removeAll { $0.id == record.id }
-            showToast("Removed entry from Export History.")
-        } catch {
-            showToast("Could not remove export record: \(error.localizedDescription)")
-        }
-    }
-
-    // MARK: - Rolling SQLite Backups & Live Restore
-
-    public var hasDatabaseBackupFolder: Bool {
-        !databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    public var backupInventory: DatabaseBackupInventory {
-        let clean = databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return DatabaseBackupInventory() }
-        return DatabaseBackupEngine.listBackups(in: URL(fileURLWithPath: clean, isDirectory: true))
-    }
-
-    public func chooseDatabaseBackupFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Database Backup Folder"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            databaseBackupFolderPath = url.path
-            showToast("Backup folder set: \(url.lastPathComponent)")
-        }
-    }
-
-    public func clearDatabaseBackupFolder() {
-        databaseBackupFolderPath = ""
-        lastHourlyBackupDate = nil
-        lastTenMinuteBackupDate = nil
-        lastBackupErrorMessage = nil
-        showToast("Backup folder cleared (automatic backups turned off).")
-    }
-
-    public func performManualBackupNow() {
-        let clean = databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else {
-            showToast("Choose a backup folder in Settings first.")
-            return
-        }
-        runBackup(tier: .manual, folderPath: clean, showFeedbackToast: true)
-    }
-
-    public func chooseRestoreBackupFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose OmniVaultX SQLite Backup to Restore"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if let sqliteType = UTType(filenameExtension: "sqlite") {
-            panel.allowedContentTypes = [sqliteType]
-        }
-        let clean = databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !clean.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: clean, isDirectory: true)
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            pendingRestoreBackupURL = url
-        }
-    }
-
-    public func confirmRestoreDatabaseBackup() {
-        guard let backupURL = pendingRestoreBackupURL else { return }
-        pendingRestoreBackupURL = nil
-        isPerformingBackupOrRestore = true
-        lastBackupErrorMessage = nil
-
-        let cleanFolder = databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safetyDir = cleanFolder.isEmpty
-            ? VaultRepository.defaultStorageDirectory().appendingPathComponent("PreRestoreBackups", isDirectory: true)
-            : URL(fileURLWithPath: cleanFolder, isDirectory: true)
-        let repo = repository
-
-        Task {
-            do {
-                let safetyURL = try await Task.detached(priority: .userInitiated) {
-                    try repo.restoreDatabase(fromPath: backupURL.path, safetyBackupDirectory: safetyDir)
-                }.value
-                isPerformingBackupOrRestore = false
-                resetWorkspaceStateForProjectSwitch()
-                reloadAll()
-                refreshBackupDatesFromDisk()
-                showToast("Restored '\(backupURL.lastPathComponent)' (safety copy: \(safetyURL.lastPathComponent)).")
-            } catch {
-                isPerformingBackupOrRestore = false
-                let msg = error.localizedDescription
-                lastBackupErrorMessage = msg
-                showToast("Restore failed: \(msg)")
-            }
-        }
-    }
-
-    private func refreshBackupDatesFromDisk() {
-        let inv = backupInventory
-        if let hourlyURL = inv.hourly.first,
-           let vals = try? hourlyURL.resourceValues(forKeys: [.contentModificationDateKey]),
-           let modDate = vals.contentModificationDate {
-            lastHourlyBackupDate = modDate
-        }
-        if let tenURL = inv.tenMinute.first,
-           let vals = try? tenURL.resourceValues(forKeys: [.contentModificationDateKey]),
-           let modDate = vals.contentModificationDate {
-            lastTenMinuteBackupDate = modDate
-        }
-    }
-
-    private func startOrUpdateAutoBackupScheduler(runStartupHourlyNow: Bool) {
-        autoBackupSchedulerTask?.cancel()
-        autoBackupSchedulerTask = nil
-
-        let clean = databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard autoBackupEnabled, !clean.isEmpty else { return }
-
-        let now = Date()
-        if runStartupHourlyNow {
-            lastHourlyRunDate = now
-            lastTenMinuteRunDate = now
-            runBackup(tier: .hourly, folderPath: clean, showFeedbackToast: false)
-        } else {
-            if lastHourlyRunDate == .distantPast { lastHourlyRunDate = now }
-            if lastTenMinuteRunDate == .distantPast { lastTenMinuteRunDate = now }
-        }
-
-        autoBackupSchedulerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                guard !Task.isCancelled, let self else { break }
-                let folder = self.databaseBackupFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard self.autoBackupEnabled, !folder.isEmpty else { break }
-
-                let tick = Date()
-                if tick.timeIntervalSince(self.lastHourlyRunDate) >= DatabaseBackupTier.hourly.intervalSeconds {
-                    self.lastHourlyRunDate = tick
-                    self.runBackup(tier: .hourly, folderPath: folder, showFeedbackToast: false)
-                }
-                if tick.timeIntervalSince(self.lastTenMinuteRunDate) >= DatabaseBackupTier.tenMinute.intervalSeconds {
-                    self.lastTenMinuteRunDate = tick
-                    self.runBackup(tier: .tenMinute, folderPath: folder, showFeedbackToast: false)
-                }
-            }
-        }
-    }
-
-    private func runBackup(tier: DatabaseBackupTier, folderPath: String, showFeedbackToast: Bool) {
-        let folderURL = URL(fileURLWithPath: folderPath, isDirectory: true)
-        let repo = repository
-        if showFeedbackToast {
-            isPerformingBackupOrRestore = true
-        }
-
-        Task {
-            do {
-                let res = try await Task.detached(priority: .utility) {
-                    try DatabaseBackupEngine.performBackup(repository: repo, folderURL: folderURL, tier: tier)
-                }.value
-                if showFeedbackToast {
-                    self.isPerformingBackupOrRestore = false
-                    self.showToast("Saved backup '\(res.url.lastPathComponent)'.")
-                }
-                self.lastBackupErrorMessage = nil
-                switch tier {
-                case .hourly:
-                    self.lastHourlyBackupDate = res.createdAt
-                    self.lastHourlyRunDate = res.createdAt
-                case .tenMinute:
-                    self.lastTenMinuteBackupDate = res.createdAt
-                    self.lastTenMinuteRunDate = res.createdAt
-                case .manual:
-                    break
-                }
-            } catch {
-                if showFeedbackToast {
-                    self.isPerformingBackupOrRestore = false
-                    self.showToast("Backup failed: \(error.localizedDescription)")
-                }
-                self.lastBackupErrorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    // MARK: - Settings Maintenance & Preference Actions
-
-    public func removeCustomPublishICCProfile(_ option: PublishICCProfileOption) {
-        customPublishICCProfiles.removeAll { $0.id == option.id }
-        if selectedPublishICCProfile.id == option.id {
-            selectedPublishICCProfile = .none
-        }
-        showToast("Removed custom ICC profile '\(option.displayName)'.")
-    }
-
-    public func resetStoryZoomDefaults() {
-        storyBeatThumbnailSize = 160.0
-        storyDrawerThumbnailSize = 96.0
-        showToast("Reset Story Beat & Drawer zoom sizes to defaults.")
-    }
-
-    public func refreshStorageMaintenanceStats() {
-        let repo = repository
-        Task {
-            let result = await Task.detached(priority: .utility) {
-                (
-                    ThumbnailCache.shared.computeDiskStats(),
-                    repo.databaseStorageStats()
-                )
-            }.value
-            self.thumbnailCacheStats = result.0
-            self.databaseStorageStats = result.1
-        }
-    }
-
-    public func clearThumbnailCache() {
-        let repo = repository
-        Task {
-            let cleared = await Task.detached(priority: .userInitiated) {
-                ThumbnailCache.shared.clearAll()
-            }.value
-            let updatedCache = ThumbnailCache.shared.computeDiskStats()
-            let updatedDb = repo.databaseStorageStats()
-            self.thumbnailCacheStats = updatedCache
-            self.databaseStorageStats = updatedDb
-            let freedText = ByteCountFormatter.string(fromByteCount: cleared.totalBytes, countStyle: .file)
-            self.showToast("Cleared \(cleared.thumbnailCount) cached thumbnail(s) (\(freedText) freed).")
-        }
-    }
-
-    public func optimizeDatabaseNow() {
-        guard !isOptimizingDatabase else { return }
-        isOptimizingDatabase = true
-        let repo = repository
-        Task {
-            do {
-                let res = try await Task.detached(priority: .userInitiated) {
-                    try repo.optimizeDatabase()
-                }.value
-                self.isOptimizingDatabase = false
-                self.databaseStorageStats = repo.databaseStorageStats()
-                let beforeStr = ByteCountFormatter.string(fromByteCount: res.beforeBytes, countStyle: .file)
-                let afterStr = ByteCountFormatter.string(fromByteCount: res.afterBytes, countStyle: .file)
-                self.showToast("Optimized database (\(beforeStr) → \(afterStr)).")
-            } catch {
-                self.isOptimizingDatabase = false
-                self.showToast("Database optimization failed: \(error.localizedDescription)")
-            }
         }
     }
 }

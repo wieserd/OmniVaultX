@@ -115,13 +115,10 @@ public struct BatchRenameModalView: View {
 
     private var controlsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("", selection: $mode) {
-                ForEach(RenameMode.allCases, id: \.self) { m in
-                    Text(m.label).tag(m)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            OmniSegmentedPicker(
+                selection: $mode,
+                options: RenameMode.allCases.map { ($0, $0.label) }
+            )
 
             if mode == .pattern {
                 VStack(alignment: .leading, spacing: 8) {
@@ -158,17 +155,22 @@ public struct BatchRenameModalView: View {
                             Text("Start:")
                                 .font(.system(size: 10.5))
                                 .foregroundColor(OmniTheme.textSecondary)
-                            Stepper("\(startSequence)", value: $startSequence, in: 0...9999)
-                                .font(.system(size: 11, design: .monospaced))
+                            OmniStepper(
+                                value: $startSequence,
+                                in: 0...9999,
+                                step: 1,
+                                showsValue: true,
+                                valueMinWidth: 32
+                            )
                         }
 
-                        Picker("", selection: $sequencePadding) {
-                            Text("2 digits").tag(2)
-                            Text("3 digits").tag(3)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 128)
-                        .labelsHidden()
+                        OmniSegmentedPicker(
+                            selection: $sequencePadding,
+                            options: [(2, "2 digits"), (3, "3 digits")],
+                            fontSize: 10.5,
+                            compact: true
+                        )
+                        .frame(width: 138)
                     }
                 }
             }

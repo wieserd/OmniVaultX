@@ -47,20 +47,14 @@ public struct PublishCoverSpecsView: View {
                     .tracking(1.1)
                     .foregroundColor(OmniTheme.textMuted)
 
-                Picker(
-                    "",
+                OmniSegmentedPicker(
                     selection: Binding(
                         get: { activeUnit },
                         set: { unitOverride = $0 }
-                    )
-                ) {
-                    ForEach(PrintMeasurementUnit.allCases) { unit in
-                        Text(unit.displayName).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 260)
+                    ),
+                    options: PrintMeasurementUnit.allCases.map { ($0, $0.displayName) }
+                )
+                .frame(width: 270)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -69,22 +63,16 @@ public struct PublishCoverSpecsView: View {
                     .tracking(1.1)
                     .foregroundColor(OmniTheme.textMuted)
 
-                Picker(
-                    "",
+                OmniSegmentedPicker(
                     selection: Binding(
                         get: { plan.pageCountSource },
                         set: { nextSource in
                             vaultStore.updateProjectPublishPlan { $0.pageCountSource = nextSource }
                         }
-                    )
-                ) {
-                    ForEach(PrintPageCountSource.allCases) { source in
-                        Text(source.displayName).tag(source)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 290)
+                    ),
+                    options: PrintPageCountSource.allCases.map { ($0, $0.displayName) }
+                )
+                .frame(width: 300)
             }
 
             Spacer()
@@ -106,12 +94,13 @@ public struct PublishCoverSpecsView: View {
     // MARK: - Trim, Bleed & Paper Stock Card
 
     private func trimAndPaperCard(plan: ProjectPublishPlan, spec: PrintSpecReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("TRIM SIZE, BLEED & PAPER STOCK")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .tracking(1.3)
-                .foregroundColor(OmniTheme.textSecondary)
-
+        OmniCollapsibleCard(
+            id: "publish.cover.trim_paper",
+            title: "TRIM SIZE, BLEED & PAPER STOCK",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5
+        ) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Trim Preset")
                     .font(.system(size: 11, weight: .semibold))
@@ -204,8 +193,7 @@ public struct PublishCoverSpecsView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(OmniTheme.textPrimary)
 
-                Picker(
-                    "",
+                OmniDropdownMenu(
                     selection: Binding(
                         get: { plan.paperStockPresetId },
                         set: { nextId in
@@ -217,13 +205,9 @@ public struct PublishCoverSpecsView: View {
                                 }
                             }
                         }
-                    )
-                ) {
-                    ForEach(PrintPaperStockPreset.allPresets) { preset in
-                        Text("\(preset.name) — \(preset.subtitle)").tag(preset.id)
-                    }
-                }
-                .labelsHidden()
+                    ),
+                    options: PrintPaperStockPreset.allPresets.map { ($0.id, "\($0.name) — \($0.subtitle)") }
+                )
 
                 HStack(spacing: 8) {
                     RawDecimalField(
@@ -250,22 +234,18 @@ public struct PublishCoverSpecsView: View {
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     // MARK: - Live Spine & Full-Wrap Cover Calculator Card
 
     private func spineAndWrapBlueprintCard(plan: ProjectPublishPlan, spec: PrintSpecReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("SPINE & FULL-WRAP COVER BLUEPRINT")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        OmniCollapsibleCard(
+            id: "publish.cover.blueprint",
+            title: "SPINE & FULL-WRAP COVER BLUEPRINT",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            trailing: {
                 Button {
                     vaultStore.copyPrintDimensionsToClipboard()
                 } label: {
@@ -282,7 +262,7 @@ public struct PublishCoverSpecsView: View {
                 .buttonStyle(.plain)
                 .pointingHandCursor()
             }
-
+        ) {
             // Proportional Cover Wrap Diagram
             fullWrapDiagram(spec: spec)
 
@@ -320,10 +300,6 @@ public struct PublishCoverSpecsView: View {
                 )
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func fullWrapDiagram(spec: PrintSpecReport) -> some View {
@@ -423,25 +399,23 @@ public struct PublishCoverSpecsView: View {
     // MARK: - Cover Asset Slots Card
 
     private func coverAssetsCard(spec: PrintSpecReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("COVER ARTWORK & 300 DPI PRE-FLIGHT")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        OmniCollapsibleCard(
+            id: "publish.cover.assets",
+            title: "COVER ARTWORK & 300 DPI PRE-FLIGHT",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            headerSpacing: 10,
+            trailing: {
                 Text(spec.isCoverReady ? "COVER SPECS READY ✓" : "ATTACH FULL-WRAP OR FRONT+BACK")
                     .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
                     .foregroundColor(spec.isCoverReady ? OmniTheme.statusSuccess : OmniTheme.statusWarning)
             }
-
+        ) {
             coverSlotRow(inspection: spec.fullWrapInspection)
             coverSlotRow(inspection: spec.frontInspection)
             coverSlotRow(inspection: spec.backInspection)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func coverSlotRow(inspection: CoverAssetInspection) -> some View {
@@ -539,16 +513,16 @@ public struct PublishCoverSpecsView: View {
     // MARK: - Release Metadata & ISBN Card
 
     private func releaseMetadataCard(plan: ProjectPublishPlan, spec: PrintSpecReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("RELEASE METADATA & ISBN-13")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        OmniCollapsibleCard(
+            id: "publish.cover.metadata",
+            title: "RELEASE METADATA & ISBN-13",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            trailing: {
                 isbnStatusBadge(spec.isbnValidation)
             }
-
+        ) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
                 ReleaseTextField(
                     label: "ISBN-13",
@@ -591,9 +565,6 @@ public struct PublishCoverSpecsView: View {
                 }
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     @ViewBuilder

@@ -4,7 +4,6 @@ public struct PublishOverviewView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
 
-    @State private var showOverridesPanel: Bool = false
     @State private var targetPagesDraft: String = ""
 
     public init(vaultStore: VaultStore, navState: NavigationState) {
@@ -16,31 +15,39 @@ public struct PublishOverviewView: View {
         let plan = vaultStore.projectPublishPlan
         let report = vaultStore.publishPlannerReport
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                scheduleControlBar(plan: plan, report: report)
+        VStack(spacing: 0) {
+            overviewHeaderBar(report: report)
 
-                if showOverridesPanel {
-                    ProjectPlannerOverridesCard(vaultStore: vaultStore, plan: plan, rates: report.effectiveRates)
-                }
+            Rectangle()
+                .fill(OmniTheme.borderSubtle)
+                .frame(height: 1)
 
-                forecastHeroCard(plan: plan, report: report)
-
-                if report.unplacedReadyVaultHintCount > 0 {
-                    unplacedVaultHintBanner(count: report.unplacedReadyVaultHintCount)
-                }
-
-                stagesBreakdownCard(plan: plan, report: report)
-
-                HStack(alignment: .top, spacing: 14) {
-                    paceAdvisorCard(report: report)
-                    launchReadinessCard(report: report)
-                }
-
-                chapterMilestonesCard(report: report)
+            switch vaultStore.publishOverviewMode {
+            case .schedule:
+                PublishScheduleMiniTabView(
+                    vaultStore: vaultStore,
+                    navState: navState,
+                    plan: plan,
+                    report: report,
+                    targetPagesDraft: $targetPagesDraft,
+                    onCommitTargetPages: commitTargetPagesDraft
+                )
+            case .todayQuotas:
+                PublishTodayQuotasMiniTabView(
+                    vaultStore: vaultStore,
+                    navState: navState,
+                    report: report
+                )
+            case .details:
+                PublishDetailsMiniTabView(
+                    vaultStore: vaultStore,
+                    navState: navState,
+                    plan: plan,
+                    report: report
+                )
             }
-            .padding(18)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             syncTargetPagesDraft()
         }
@@ -52,195 +59,91 @@ public struct PublishOverviewView: View {
         }
     }
 
+    // MARK: - Segmented Overview Header (Matches Vault & Story Overview)
+
+    private func overviewHeaderBar(report: PublishPlannerReport) -> some View {
+        let statusAccent = statusColor(for: report.status)
+        let badges: [PublishOverviewViewMode: String?] = [
+            .schedule: report.workdaysUntilFinish.map { "\($0)d" },
+            .todayQuotas: report.dailyWorkload.bubblesBlockedToday > 0
+                ? "!\(report.dailyWorkload.bubblesBlockedToday) blocked"
+                : nil,
+            .details: report.chapterMilestones.isEmpty ? nil : "\(report.chapterMilestones.count) ch"
+        ]
+
+        return HStack(spacing: 10) {
+            OmniIcon(.storyboard, size: 14, color: OmniTheme.highlight, hasGlow: true)
+
+            HStack(spacing: 2) {
+                ForEach(PublishOverviewViewMode.allCases) { mode in
+                    let active = vaultStore.publishOverviewMode == mode
+                    let extra = badges[mode] ?? nil
+                    let title = extra.map { "\(mode.label) (\($0))" } ?? mode.label
+
+                    Button {
+                        withAnimation(.smooth(duration: 0.16)) {
+                            vaultStore.publishOverviewMode = mode
+                        }
+                    } label: {
+                        Text(title)
+                            .font(.system(size: 10.5, weight: active ? .bold : .semibold))
+                            .foregroundColor(active ? .white : OmniTheme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(active ? OmniTheme.highlight.opacity(0.85) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                }
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgDeep.opacity(0.75)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
+
+            Spacer()
+
+            HStack(spacing: 5) {
+                Circle().fill(statusAccent).frame(width: 6, height: 6)
+                Text(report.status.badgeLabel)
+                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                    .foregroundColor(statusAccent)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(statusAccent.opacity(0.15)))
+            .overlay(Capsule().stroke(statusAccent.opacity(0.4), lineWidth: 0.8))
+
+            Button {
+                navState.openSubTab("settings.planner", in: .settings)
+            } label: {
+                HStack(spacing: 5) {
+                    OmniIcon(.settings, size: 11.5, color: OmniTheme.textSecondary)
+                    Text("Planner Settings")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(OmniTheme.textPrimary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.bgDeep.opacity(0.65)))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(OmniTheme.bgDeep.opacity(0.35))
+    }
+
     private func syncTargetPagesDraft() {
         if let override = vaultStore.projectPublishPlan.targetPagesOverride {
             targetPagesDraft = "\(override)"
         } else {
             targetPagesDraft = ""
         }
-    }
-
-    // MARK: - Schedule & Target Bar
-
-    private func scheduleControlBar(plan: ProjectPublishPlan, report: PublishPlannerReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PLANNED PUBLICATION DATE")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .tracking(1.1)
-                        .foregroundColor(OmniTheme.textMuted)
-
-                    HStack(spacing: 8) {
-                        if let currentDate = plan.plannedPublishDate {
-                            DatePicker(
-                                "",
-                                selection: Binding(
-                                    get: { currentDate },
-                                    set: { newDate in
-                                        vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = newDate }
-                                    }
-                                ),
-                                displayedComponents: .date
-                            )
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
-
-                            Button("Clear") {
-                                vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = nil }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(OmniTheme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.65)))
-                            .pointingHandCursor()
-                        } else {
-                            Button("Set Publish Date (+60d)") {
-                                let target = Calendar.current.date(byAdding: .day, value: 60, to: Date()) ?? Date()
-                                vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
-                            .pointingHandCursor()
-                        }
-
-                        ForEach([30, 60, 90], id: \.self) { days in
-                            Button("+\(days)d") {
-                                let target = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
-                                vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(OmniTheme.highlight)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.burgundy.opacity(0.4)))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(OmniTheme.highlight.opacity(0.35), lineWidth: 0.7))
-                            .pointingHandCursor()
-                        }
-                    }
-                }
-
-                Spacer()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("TARGET PAGES (\(plan.targetPagesOverride == nil ? "AUTO" : "OVERRIDE"))")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .tracking(1.1)
-                        .foregroundColor(OmniTheme.textMuted)
-
-                    HStack(spacing: 6) {
-                        Button {
-                            let next = max(1, report.effectiveTargetPages - 10)
-                            vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = next }
-                        } label: {
-                            Text("-10")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textPrimary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.75)))
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-
-                        TextField("\(report.autoTargetPages)", text: $targetPagesDraft)
-                            .textFieldStyle(.plain)
-                            .multilineTextAlignment(.center)
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(OmniTheme.textPrimary)
-                            .frame(width: 58)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgDeep.opacity(0.75)))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
-                            .onSubmit {
-                                commitTargetPagesDraft()
-                            }
-
-                        Button {
-                            let next = report.effectiveTargetPages + 10
-                            vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = next }
-                        } label: {
-                            Text("+10")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textPrimary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.75)))
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-
-                        if plan.targetPagesOverride != nil {
-                            Button("Auto (\(report.autoTargetPages))") {
-                                vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = nil }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(OmniTheme.accentTeal)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.accentTeal.opacity(0.14)))
-                            .pointingHandCursor()
-                        }
-                    }
-                }
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text("PROJECT SETTINGS")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .tracking(1.1)
-                        .foregroundColor(OmniTheme.textMuted)
-
-                    HStack(spacing: 6) {
-                        Button {
-                            withAnimation(.smooth(duration: 0.16)) {
-                                showOverridesPanel.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: showOverridesPanel ? "chevron.up" : "slider.horizontal.3")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text(plan.hasScheduleOverrides ? "Overrides Active" : "Overrides")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                            }
-                            .foregroundColor(plan.hasScheduleOverrides ? OmniTheme.highlight : OmniTheme.textPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(plan.hasScheduleOverrides ? OmniTheme.burgundy.opacity(0.45) : OmniTheme.bgCard.opacity(0.7)))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(plan.hasScheduleOverrides ? OmniTheme.highlight.opacity(0.5) : OmniTheme.borderSubtle, lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-
-                        Button {
-                            navState.openSubTab("settings.planner", in: .settings)
-                        } label: {
-                            OmniIcon(.settings, size: 12, color: OmniTheme.textSecondary)
-                                .frame(width: 26, height: 26)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.bgCard.opacity(0.7)))
-                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-                        .omniHelpOverlay(
-                            title: "Global Planner Settings",
-                            detail: "Configure default stage velocities, speech-bubble rate, weekdays, and contingency in Settings → Planner.",
-                            systemImage: "slider.horizontal.3"
-                        )
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.52)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func commitTargetPagesDraft() {
@@ -253,18 +156,166 @@ public struct PublishOverviewView: View {
             syncTargetPagesDraft()
         }
     }
+}
 
-    // MARK: - Forecast Hero Card
+// MARK: - Mini-Tab 1: Schedule, Date Chain & Graphical Timeline
 
-    private func forecastHeroCard(plan: ProjectPublishPlan, report: PublishPlannerReport) -> some View {
-        let accent = colorForStatus(report.status)
-        let daysLeftText = report.calendarDaysLeft.map { "\($0)d" } ?? "—"
-        let availText = report.availableWorkdays.map { "\($0)d" } ?? "—"
-        let neededText = "\(PublishPlannerEngine.formatNumber(report.totalWorkdaysNeeded))d"
-        let projectedText = formattedDateShort(report.projectedFinishDate)
-        let bufferSubtitle: String = {
+private struct PublishScheduleMiniTabView: View {
+    @ObservedObject var vaultStore: VaultStore
+    @ObservedObject var navState: NavigationState
+    let plan: ProjectPublishPlan
+    let report: PublishPlannerReport
+    @Binding var targetPagesDraft: String
+    let onCommitTargetPages: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                scheduleControlsBar
+                dateChainHeroCard
+                overallGreenProgressCard
+                graphicalScheduleCard
+                paceAdviceCard
+            }
+            .padding(18)
+        }
+    }
+
+    private var scheduleControlsBar: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("PUBLISHING DATE")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .tracking(1.1)
+                    .foregroundColor(OmniTheme.textMuted)
+
+                HStack(spacing: 8) {
+                    if let currentDate = plan.plannedPublishDate {
+                        OmniDatePicker(
+                            selection: Binding(
+                                get: { currentDate },
+                                set: { newDate in
+                                    vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = newDate }
+                                }
+                            )
+                        )
+
+                        Button("Clear") {
+                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = nil }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(OmniTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.65)))
+                        .pointingHandCursor()
+                    } else {
+                        Button("Set Publishing Date (+60d)") {
+                            let target = Calendar.current.date(byAdding: .day, value: 60, to: Date()) ?? Date()
+                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
+                        .pointingHandCursor()
+                    }
+
+                    ForEach([30, 60, 90], id: \.self) { days in
+                        Button("+\(days)d") {
+                            let target = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
+                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.highlight)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.burgundy.opacity(0.4)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(OmniTheme.highlight.opacity(0.35), lineWidth: 0.7))
+                        .pointingHandCursor()
+                    }
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("TARGET PAGES (\(plan.targetPagesOverride == nil ? "AUTO" : "OVERRIDE"))")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .tracking(1.1)
+                    .foregroundColor(OmniTheme.textMuted)
+
+                HStack(spacing: 6) {
+                    Button("-10") {
+                        let next = max(1, report.effectiveTargetPages - 10)
+                        vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = next }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(OmniTheme.textPrimary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.75)))
+                    .pointingHandCursor()
+
+                    TextField("\(report.autoTargetPages)", text: $targetPagesDraft)
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.center)
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.textPrimary)
+                        .frame(width: 58)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgDeep.opacity(0.75)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
+                        .onSubmit { onCommitTargetPages() }
+
+                    Button("+10") {
+                        let next = report.effectiveTargetPages + 10
+                        vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = next }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(OmniTheme.textPrimary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.bgCard.opacity(0.75)))
+                    .pointingHandCursor()
+
+                    if plan.targetPagesOverride != nil {
+                        Button("Auto (\(report.autoTargetPages))") {
+                            vaultStore.updateProjectPublishPlan { $0.targetPagesOverride = nil }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(OmniTheme.accentTeal)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.accentTeal.opacity(0.14)))
+                        .pointingHandCursor()
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.52)))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
+    }
+
+    private var dateChainHeroCard: some View {
+        let statusAccent = statusColor(for: report.status)
+        let workdaysText = report.workdaysUntilFinish.map { "\($0) workday\($0 == 1 ? "" : "s")" } ?? "—"
+        let calFinishSub = report.calendarDaysUntilFinish.map { "\($0) calendar days · Basis for daily targets" } ?? "Choose Publishing Date"
+        let finishDateText = report.finishDate.map(shortDate) ?? "—"
+        let uploadDateText = report.uploadDate.map(shortDate) ?? "—"
+        let publishDateText = report.plannedPublishDate.map(shortDate) ?? "—"
+
+        let bufferNote: String = {
             guard let buf = report.bufferWorkdays else {
-                return "\(report.effectiveRates.workingWeekdays.count) workdays/wk"
+                return "\(report.effectiveRates.workingWeekdays.count) workdays/week"
             }
             if buf >= 0 {
                 return "+\(PublishPlannerEngine.formatNumber(buf))d buffer"
@@ -272,193 +323,792 @@ public struct PublishOverviewView: View {
             return "-\(PublishPlannerEngine.formatNumber(abs(buf)))d behind"
         }()
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Circle().fill(accent).frame(width: 8, height: 8)
-                    Text(report.status.badgeLabel)
-                        .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                        .tracking(1.1)
-                        .foregroundColor(accent)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(accent.opacity(0.16)))
-                .overlay(Capsule().stroke(accent.opacity(0.45), lineWidth: 0.9))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(report.paceAdvice.headline)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(OmniTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Art Ready: \(report.readyArtPages)/\(report.effectiveTargetPages) · Unfinished: \(report.unfinishedArtPages) · Missing: \(report.missingArtPages) · Speech Bubbles Left: \(report.remainingLetteringPages)p")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(OmniTheme.textSecondary)
-                }
-
-                Spacer()
+        return OmniCollapsibleCard(
+            id: "publish.overview.date_chain",
+            title: "DEADLINE CHAIN & AVAILABLE PRODUCTION TIME",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.56,
+            borderColor: statusAccent.opacity(0.42),
+            borderWidth: 1.1,
+            trailing: {
+                Text(bufferNote)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(statusAccent)
             }
+        ) {
+            HStack(spacing: 10) {
+                chainCard(
+                    label: "TIME UNTIL FINISH DATE",
+                    value: workdaysText,
+                    subtitle: calFinishSub,
+                    accent: statusAccent,
+                    emphasized: true
+                )
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 10)], spacing: 10) {
-                heroMetricTile(
-                    label: "CALENDAR DAYS LEFT",
-                    value: daysLeftText,
-                    subtitle: report.plannedPublishDate.map { "Due \(formattedDateShort($0))" } ?? "No target date set",
-                    accent: report.calendarDaysLeft == nil ? OmniTheme.textMuted : OmniTheme.textPrimary
+                chainArrow
+
+                chainCard(
+                    label: "FINISH DATE",
+                    value: finishDateText,
+                    subtitle: "\(report.effectiveRates.finishBeforeUploadCalendarDays) cal. day\(report.effectiveRates.finishBeforeUploadCalendarDays == 1 ? "" : "s") before Upload",
+                    accent: OmniTheme.textPrimary,
+                    emphasized: false
                 )
-                heroMetricTile(
-                    label: "AVAILABLE WORKDAYS",
-                    value: availText,
-                    subtitle: "\(report.effectiveRates.workingWeekdays.count)d/wk · \(report.effectiveRates.plannedOffDays) off",
-                    accent: OmniTheme.textPrimary
+
+                chainArrow
+
+                chainCard(
+                    label: "UPLOAD DATE",
+                    value: uploadDateText,
+                    subtitle: "min. \(report.effectiveRates.uploadLeadCalendarDays) cal. day\(report.effectiveRates.uploadLeadCalendarDays == 1 ? "" : "s") before Publish",
+                    accent: OmniTheme.textPrimary,
+                    emphasized: false
                 )
-                heroMetricTile(
-                    label: "WORKDAYS NEEDED",
-                    value: neededText,
-                    subtitle: "Includes +\(PublishPlannerEngine.formatNumber(report.effectiveRates.contingencyPercent))% margin",
-                    accent: accent
-                )
-                heroMetricTile(
-                    label: "PROJECTED FINISH",
-                    value: projectedText,
-                    subtitle: bufferSubtitle,
-                    accent: accent
+
+                chainArrow
+
+                chainCard(
+                    label: "PUBLISHING DATE",
+                    value: publishDateText,
+                    subtitle: report.calendarDaysLeft.map { "\($0) cal. day\($0 == 1 ? "" : "s") to Release" } ?? "Release Day",
+                    accent: OmniTheme.highlight,
+                    emphasized: false
                 )
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.56)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(0.42), lineWidth: 1.1))
     }
 
-    private func heroMetricTile(label: String, value: String, subtitle: String, accent: Color) -> some View {
+    private var chainArrow: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundColor(OmniTheme.textMuted)
+    }
+
+    private func chainCard(
+        label: String,
+        value: String,
+        subtitle: String,
+        accent: Color,
+        emphasized: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                 .foregroundColor(OmniTheme.textMuted)
+                .lineLimit(1)
             Text(value)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(.system(size: emphasized ? 17 : 15, weight: .bold, design: .rounded))
                 .foregroundColor(accent)
                 .lineLimit(1)
             Text(subtitle)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.system(size: 9.5, design: .monospaced))
                 .foregroundColor(OmniTheme.textSecondary)
-                .lineLimit(1)
+                .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.52)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 10).fill(emphasized ? OmniTheme.bgCard.opacity(0.75) : OmniTheme.bgCard.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(emphasized ? accent.opacity(0.5) : OmniTheme.borderSubtle, lineWidth: emphasized ? 1.1 : 0.8))
     }
 
-    private func unplacedVaultHintBanner(count: Int) -> some View {
-        HStack(spacing: 10) {
-            OmniIcon(.vault, size: 13, color: OmniTheme.accentTeal)
-            Text("\(count) Finished ✓ image\(count == 1 ? "" : "s") exist\(count == 1 ? "s" : "") unplaced in Vault (shown as a reserve hint only — counted once placed in Story).")
-                .font(.system(size: 11.5))
-                .foregroundColor(OmniTheme.textSecondary)
-            Spacer()
-            Button("Place in Story →") {
-                navState.openSubTab("story.chapters", in: .story)
+    private var overallGreenProgressCard: some View {
+        let target = max(1, report.effectiveTargetPages)
+        let artRatio = report.effectiveTargetPages == 0 ? 0.0 : Double(report.readyArtPages) / Double(target)
+        let bubblesRatio = report.effectiveTargetPages == 0 ? 0.0 : Double(report.totalLetteredPages) / Double(target)
+        let daily = report.dailyWorkload
+
+        return VStack(spacing: 10) {
+            OmniCollapsibleCard(
+                id: "publish.overview.overall_progress",
+                title: "OVERALL PROGRESS (50/50 ART + BUBBLES)",
+                padding: 12,
+                cornerRadius: 12,
+                fillOpacity: 0.5,
+                headerSpacing: 6,
+                trailing: {
+                    Text("\(report.totalProgressPercent)% · \(report.readyArtPages) Ready Art + \(report.totalLetteredPages) Bubbles / \(report.effectiveTargetPages * 2)")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.statusSuccess)
+                }
+            ) {
+                OmniProgressBar(progress: report.totalProgressRatio, height: 7)
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                OmniCollapsibleCard(
+                    id: "publish.overview.art_progress",
+                    title: "ARTWORK PROGRESS",
+                    padding: 12,
+                    cornerRadius: 12,
+                    fillOpacity: 0.5,
+                    headerSpacing: 6,
+                    trailing: {
+                        Text("\(report.readyArtPages) / \(report.effectiveTargetPages) Ready (\(Int((artRatio * 100).rounded()))%)")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(OmniTheme.statusSuccess)
+                    }
+                ) {
+                    OmniProgressBar(progress: artRatio, height: 7)
+                    HStack {
+                        Text("Today: \(daily.artIstToday) / \(daily.artSollToday) · Missing: \(report.missingArtPages) · Unfinished: \(report.unfinishedArtPages)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+                        Spacer()
+                        Button("Details →") {
+                            withAnimation(.smooth(duration: 0.16)) {
+                                vaultStore.publishOverviewMode = .todayQuotas
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(OmniTheme.highlight)
+                        .pointingHandCursor()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                OmniCollapsibleCard(
+                    id: "publish.overview.bubbles_progress",
+                    title: "SPEECH BUBBLES & LAYOUT",
+                    padding: 12,
+                    cornerRadius: 12,
+                    fillOpacity: 0.5,
+                    borderColor: daily.bubblesBlockedToday > 0 ? OmniTheme.statusWarning.opacity(0.45) : OmniTheme.borderSubtle,
+                    borderWidth: 0.9,
+                    headerSpacing: 6,
+                    trailing: {
+                        Text("\(report.totalLetteredPages) / \(report.effectiveTargetPages) Lettered (\(Int((bubblesRatio * 100).rounded()))%)")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(OmniTheme.statusSuccess)
+                    }
+                ) {
+                    OmniProgressBar(progress: bubblesRatio, height: 7)
+                    HStack {
+                        if daily.bubblesBlockedToday > 0 {
+                            Text("Today: \(daily.bubblesIstToday) / \(daily.bubblesSollToday) · \(daily.bubblesBlockedToday) blocked (Artwork needed)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(OmniTheme.statusWarning)
+                        } else {
+                            Text("Today: \(daily.bubblesIstToday) / \(daily.bubblesSollToday) · Remaining: \(report.remainingLetteringPages) · \(PublishPlannerEngine.formatNumber(report.effectiveRates.speechBubblesPagesPerDay))/day")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(OmniTheme.textMuted)
+                        }
+                        Spacer()
+                        Button("Today →") {
+                            withAnimation(.smooth(duration: 0.16)) {
+                                vaultStore.publishOverviewMode = .todayQuotas
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(OmniTheme.highlight)
+                        .pointingHandCursor()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    // MARK: - Graphical Full Schedule (Gantt Timeline)
+
+    private var graphicalScheduleCard: some View {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let spanEnd = max(report.ganttSpanEndDate, cal.date(byAdding: .day, value: 1, to: today) ?? today)
+        let totalSecs = max(86400.0, spanEnd.timeIntervalSince(today))
+
+        return OmniCollapsibleCard(
+            id: "publish.overview.schedule",
+            title: "FULL SCHEDULE (GRAPHICAL TIMELINE)",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            trailing: {
+                Text("Projected finish: \(shortDate(report.projectedFinishDate)) · Needed: \(PublishPlannerEngine.formatNumber(report.totalWorkdaysNeeded)) workdays")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(OmniTheme.textMuted)
+            }
+        ) {
+            if let reason = report.dailyWorkload.earlyStartReason {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(OmniTheme.statusWarning)
+                    Text(reason)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(OmniTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.statusWarning.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.statusWarning.opacity(0.45), lineWidth: 0.9))
+            }
+
+            VStack(spacing: 8) {
+                ForEach(report.ganttTracks) { track in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(track.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(OmniTheme.textPrimary)
+                                .lineLimit(1)
+                            HStack(spacing: 5) {
+                                Text(track.subtitle)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                                if track.isLate {
+                                    Text("LATE")
+                                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(OmniTheme.highlight))
+                                }
+                            }
+                        }
+                        .frame(width: 210, alignment: .leading)
+
+                        GeometryReader { geo in
+                            let w = max(1, geo.size.width)
+                            let startFrac = max(0.0, min(1.0, track.startDate.timeIntervalSince(today) / totalSecs))
+                            let endFrac = max(startFrac, min(1.0, max(track.endDate, track.startDate).timeIntervalSince(today) / totalSecs))
+                            let barX = w * CGFloat(startFrac)
+                            let barW = max(10, w * CGFloat(endFrac - startFrac))
+                            let clampedW = min(barW, max(10, w - barX))
+
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(OmniTheme.bgDeep.opacity(0.75))
+
+                                // Deadline vertical markers
+                                ganttMarkerLine(date: report.finishDate, today: today, totalSecs: totalSecs, width: w, color: OmniTheme.statusSuccess.opacity(0.6))
+                                ganttMarkerLine(date: report.uploadDate, today: today, totalSecs: totalSecs, width: w, color: OmniTheme.statusWarning.opacity(0.6))
+                                ganttMarkerLine(date: report.plannedPublishDate, today: today, totalSecs: totalSecs, width: w, color: OmniTheme.highlight.opacity(0.75))
+
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(ganttTrackColor(track))
+                                    .frame(width: clampedW, height: 14)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .stroke(track.isLate ? OmniTheme.highlight : (track.isParallelOverlap ? OmniTheme.statusWarning : Color.clear), lineWidth: 1.2)
+                                    )
+                                    .offset(x: barX)
+                            }
+                        }
+                        .frame(height: 20)
+
+                        Text("\(tinyDate(track.startDate)) – \(tinyDate(track.endDate))")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+                            .frame(width: 112, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.42)))
+                }
+
+                // Bottom Marker Legend Row
+                HStack(spacing: 16) {
+                    Text("TODAY: \(tinyDate(today))")
+                        .foregroundColor(OmniTheme.textMuted)
+                    if let f = report.finishDate {
+                        Text("│ FINISH: \(tinyDate(f))")
+                            .foregroundColor(OmniTheme.statusSuccess)
+                    }
+                    if let u = report.uploadDate {
+                        Text("│ UPLOAD: \(tinyDate(u))")
+                            .foregroundColor(OmniTheme.statusWarning)
+                    }
+                    if let p = report.plannedPublishDate {
+                        Text("│ PUBLISH: \(tinyDate(p))")
+                            .foregroundColor(OmniTheme.highlight)
+                    }
+                    Spacer()
+                }
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ganttMarkerLine(date: Date?, today: Date, totalSecs: Double, width: CGFloat, color: Color) -> some View {
+        if let date {
+            let frac = max(0.0, min(1.0, date.timeIntervalSince(today) / totalSecs))
+            Rectangle()
+                .fill(color)
+                .frame(width: 1.5, height: 20)
+                .offset(x: min(width - 1.5, width * CGFloat(frac)))
+        }
+    }
+
+    private func ganttTrackColor(_ track: ScheduleGanttTrack) -> Color {
+        switch track.tone {
+        case .artwork: return OmniTheme.highlight.opacity(0.85)
+        case .speechBubbles: return OmniTheme.accentTeal.opacity(0.85)
+        case .cover: return OmniTheme.crimson.opacity(0.85)
+        case .preUpload: return OmniTheme.statusWarning.opacity(0.5)
+        case .uploadLead: return OmniTheme.statusSuccess.opacity(0.45)
+        }
+    }
+
+    private var paceAdviceCard: some View {
+        OmniCollapsibleCard(
+            id: "publish.overview.pace_advisor",
+            title: "PACE & BOTTLENECK ADVISOR",
+            icon: .sparkle,
+            iconColor: OmniTheme.highlight,
+            padding: 14,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            headerSpacing: 10,
+            trailing: {
+                Text("BOTTLENECK: \(report.paceAdvice.bottleneckStageTitle.uppercased())")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(OmniTheme.highlight)
+            }
+        ) {
+            Text(report.paceAdvice.headline)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(OmniTheme.textPrimary)
+
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(report.paceAdvice.options.enumerated()), id: \.offset) { _, option in
+                    HStack(alignment: .top, spacing: 7) {
+                        Circle()
+                            .fill(OmniTheme.highlight)
+                            .frame(width: 5, height: 5)
+                            .padding(.top, 5)
+                        Text(option)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(OmniTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            if let recommendedDate = report.paceAdvice.recommendedPublishDate {
+                Button("Shift Publishing Date to \(shortDate(recommendedDate))") {
+                    vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = recommendedDate }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
+                .pointingHandCursor()
+            }
+        }
+    }
+}
+
+// MARK: - Mini-Tab 2: Today & Quotas (Artwork SOLL/IST, Speech Bubbles SOLL/IST, Blockers & 7-Day Log)
+
+private struct PublishTodayQuotasMiniTabView: View {
+    @ObservedObject var vaultStore: VaultStore
+    @ObservedObject var navState: NavigationState
+    let report: PublishPlannerReport
+
+    var body: some View {
+        let daily = report.dailyWorkload
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 14) {
+                    artworkTodayCard(daily: daily)
+                    speechBubblesTodayCard(daily: daily)
+                }
+
+                recentSevenDaysCard(daily: daily)
+            }
+            .padding(18)
+        }
+    }
+
+    private func artworkTodayCard(daily: DailyWorkloadReport) -> some View {
+        let todayRatio = daily.artSollToday == 0
+            ? (daily.artIstToday > 0 ? 1.0 : 0.0)
+            : Double(daily.artIstToday) / Double(daily.artSollToday)
+        let overallRatio = report.effectiveTargetPages == 0
+            ? 0.0
+            : Double(report.readyArtPages) / Double(report.effectiveTargetPages)
+        let remainingArt = report.missingArtPages + report.unfinishedArtPages
+        let goalMet = remainingArt == 0 || (daily.artSollToday > 0 && daily.artRemainingToday == 0)
+
+        return OmniCollapsibleCard(
+            id: "publish.overview.today_art",
+            title: "ARTWORK — TODAY'S QUOTA",
+            icon: .photo,
+            iconColor: OmniTheme.highlight,
+            iconSize: 13,
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.52,
+            trailing: {
+                Text(goalMet ? "DAILY GOAL MET ✓" : "\(daily.artRemainingToday) REMAINING")
+                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                    .foregroundColor(goalMet ? OmniTheme.statusSuccess : OmniTheme.highlight)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill((goalMet ? OmniTheme.statusSuccess : OmniTheme.highlight).opacity(0.15)))
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("TODAY: \(daily.artIstToday) / \(daily.artSollToday) pages")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundColor(OmniTheme.textPrimary)
+                    Spacer()
+                    Text("DONE / TARGET")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.textMuted)
+                }
+                OmniProgressBar(progress: todayRatio, height: 8)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                quotaStatTile(label: "PAGES MISSING (TOTAL)", value: "\(remainingArt)", detail: "\(report.missingArtPages) unplaced · \(report.unfinishedArtPages) unfinished")
+                quotaStatTile(label: "PAGES TOTAL (READY)", value: "\(report.readyArtPages) / \(report.effectiveTargetPages)", detail: "\(report.unplacedReadyVaultHintCount) unplaced Ready in Vault")
+                quotaStatTile(label: "PACE / WORKDAY", value: "\(PublishPlannerEngine.formatNumber(daily.artRequiredPerWorkday))/day", detail: "Capacity: \(PublishPlannerEngine.formatNumber(report.effectiveRates.missingArtPagesPerDay))/day")
+                quotaStatTile(label: "ARTWORK DEADLINE", value: daily.artDeadlineDate.map(shortDate) ?? "—", detail: "before Speech Bubbles start")
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Overall Artwork Progress")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(OmniTheme.textSecondary)
+                    Spacer()
+                    Text("\(Int((overallRatio * 100).rounded()))%")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.statusSuccess)
+                }
+                OmniProgressBar(progress: overallRatio, height: 6)
+            }
+
+            HStack(spacing: 8) {
+                Button("Open Story Chapters →") {
+                    navState.openSubTab("story.chapters", in: .story)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundColor(OmniTheme.highlight)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.burgundy.opacity(0.4)))
+                .pointingHandCursor()
+
+                Button("Open Finish Workbench →") {
+                    vaultStore.finishFilterMode = .unfinished
+                    vaultStore.finishFilterChapterId = nil
+                    navState.openSubTab("finish.workbench", in: .finish)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundColor(OmniTheme.textPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.bgCard.opacity(0.75)))
+                .pointingHandCursor()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func speechBubblesTodayCard(daily: DailyWorkloadReport) -> some View {
+        let todayRatio = daily.bubblesSollToday == 0
+            ? (daily.bubblesIstToday > 0 ? 1.0 : 0.0)
+            : Double(daily.bubblesIstToday) / Double(daily.bubblesSollToday)
+        let overallRatio = report.effectiveTargetPages == 0
+            ? 0.0
+            : Double(report.totalLetteredPages) / Double(report.effectiveTargetPages)
+        let hasBlocker = daily.bubblesBlockedToday > 0
+
+        let badgeLabel: String = {
+            if report.remainingLetteringPages == 0 { return "COMPLETE ✓" }
+            if hasBlocker { return "\(daily.bubblesBlockedToday) BLOCKED" }
+            if daily.bubblesSollToday == 0 { return "STARTS LATER" }
+            if daily.bubblesRemainingToday == 0 { return "DAILY GOAL MET ✓" }
+            return "\(daily.bubblesRemainingToday) LEFT TODAY"
+        }()
+
+        let badgeColor: Color = {
+            if report.remainingLetteringPages == 0 || (daily.bubblesSollToday > 0 && daily.bubblesRemainingToday == 0) {
+                return OmniTheme.statusSuccess
+            }
+            if hasBlocker { return OmniTheme.statusWarning }
+            if daily.bubblesSollToday == 0 { return OmniTheme.accentTeal }
+            return OmniTheme.highlight
+        }()
+
+        return OmniCollapsibleCard(
+            id: "publish.overview.today_bubbles",
+            title: "SPEECH BUBBLES & LAYOUT — TODAY",
+            icon: .cover,
+            iconColor: OmniTheme.accentTeal,
+            iconSize: 13,
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.52,
+            borderColor: hasBlocker ? OmniTheme.statusWarning.opacity(0.45) : OmniTheme.borderSubtle,
+            trailing: {
+                Text(badgeLabel)
+                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                    .foregroundColor(badgeColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(badgeColor.opacity(0.15)))
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("TODAY: \(daily.bubblesIstToday) / \(daily.bubblesSollToday) pages")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundColor(OmniTheme.textPrimary)
+                    Spacer()
+                    Text("DONE / TARGET")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.textMuted)
+                }
+                OmniProgressBar(progress: todayRatio, height: 8)
+            }
+
+            // Dependency & Blocker Alert Box
+            if hasBlocker {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("BLOCKED TODAY: \(daily.bubblesBlockedToday) OF \(daily.bubblesRemainingToday) REMAINING PAGES")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .foregroundColor(OmniTheme.statusWarning)
+                    Text("Needed today: \(daily.bubblesRemainingToday) speech-bubble pages · Ready Art available: \(daily.readyArtAvailableForBubbles) → \(daily.bubblesDoableToday) doable today, \(daily.bubblesBlockedToday) blocked until Artwork is marked Ready ✓.")
+                        .font(.system(size: 11))
+                        .foregroundColor(OmniTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.statusWarning.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.statusWarning.opacity(0.45), lineWidth: 0.9))
+            } else if let earlyReason = daily.earlyStartReason {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "clock.badge.exclamationmark.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(OmniTheme.accentTeal)
+                        .padding(.top, 1)
+                    Text(earlyReason)
+                        .font(.system(size: 11))
+                        .foregroundColor(OmniTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.accentTeal.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.accentTeal.opacity(0.35), lineWidth: 0.8))
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                quotaStatTile(
+                    label: "READY ART AVAILABLE",
+                    value: "\(daily.readyArtAvailableForBubbles) pages",
+                    detail: "Doable today: \(daily.bubblesDoableToday) · Blocked: \(daily.bubblesBlockedToday)"
+                )
+                quotaStatTile(
+                    label: "SPEECH BUBBLES REMAINING",
+                    value: "\(report.remainingLetteringPages)",
+                    detail: "\(report.totalLetteredPages) / \(report.effectiveTargetPages) pages total"
+                )
+                quotaStatTile(
+                    label: "BUBBLES START DATE",
+                    value: daily.effectiveBubblesStartDate.map(shortDate) ?? "—",
+                    detail: daily.workdaysUntilBubblesStart.map { $0 == 0 ? "Start: Today" : "In \($0) workday\($0 == 1 ? "" : "s")" } ?? "None remaining"
+                )
+                quotaStatTile(
+                    label: "CAPACITY / PACE",
+                    value: PublishPlannerEngine.formatPagesPerDay(report.effectiveRates.speechBubblesPagesPerDay),
+                    detail: "\(PublishPlannerEngine.formatNumber(Double(report.remainingLetteringPages) / report.effectiveRates.speechBubblesPagesPerDay)) workdays left"
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Overall Speech Bubbles Progress")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(OmniTheme.textSecondary)
+                    Spacer()
+                    Text("\(Int((overallRatio * 100).rounded()))%")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(OmniTheme.statusSuccess)
+                }
+                OmniProgressBar(progress: overallRatio, height: 6)
+            }
+
+            Button("Open Pre-Flight & Chapter PDFs →") {
+                navState.openSubTab("publish.preflight", in: .publish)
             }
             .buttonStyle(.plain)
             .font(.system(size: 10.5, weight: .bold))
             .foregroundColor(OmniTheme.accentTeal)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.accentTeal.opacity(0.14)))
             .pointingHandCursor()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.accentTeal.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(OmniTheme.accentTeal.opacity(0.35), lineWidth: 0.8))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - 5-Stage Timeline & Breakdown
+    private func quotaStatTile(label: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundColor(OmniTheme.textMuted)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .foregroundColor(OmniTheme.textPrimary)
+                .lineLimit(1)
+            Text(detail)
+                .font(.system(size: 9.5))
+                .foregroundColor(OmniTheme.textSecondary)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.borderSubtle, lineWidth: 0.7))
+    }
 
-    private func stagesBreakdownCard(plan: ProjectPublishPlan, report: PublishPlannerReport) -> some View {
-        let totalDays = max(0.01, report.totalWorkdaysNeeded)
+    private func recentSevenDaysCard(daily: DailyWorkloadReport) -> some View {
+        OmniCollapsibleCard(
+            id: "publish.overview.daily_log",
+            title: "DAILY LOG (LAST 7 DAYS — AUTO-LOGGED ON READY ✓ & BUBBLES)",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            headerSpacing: 10
+        ) {
+            HStack(spacing: 8) {
+                ForEach(daily.recentSevenDays) { day in
+                    let isToday = day.id == daily.recentSevenDays.last?.id
+                    VStack(spacing: 6) {
+                        Text(isToday ? "TODAY" : OmniFormatters.weekdayShortDate(day.date))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(isToday ? OmniTheme.highlight : OmniTheme.textMuted)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("5-STAGE EFFORT TIMELINE & WORKLOAD")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-                Text("TOTAL: \(PublishPlannerEngine.formatNumber(report.totalWorkdaysNeeded)) WORKDAYS")
+                        VStack(spacing: 3) {
+                            HStack {
+                                Text("Art ✓")
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                                Spacer()
+                                Text("\(day.artReadyCount)")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(day.artReadyCount > 0 ? OmniTheme.statusSuccess : OmniTheme.textMuted)
+                            }
+                            HStack {
+                                Text("Bubbles")
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                                Spacer()
+                                Text("\(day.speechBubblesCount)")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(day.speechBubblesCount > 0 ? OmniTheme.statusSuccess : OmniTheme.textMuted)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(OmniTheme.bgCard.opacity(isToday ? 0.72 : 0.42)))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(isToday ? OmniTheme.highlight.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 0.8))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Mini-Tab 3: Details, Chapter Milestones, Readiness & Per-Project Overrides
+
+private struct PublishDetailsMiniTabView: View {
+    @ObservedObject var vaultStore: VaultStore
+    @ObservedObject var navState: NavigationState
+    let plan: ProjectPublishPlan
+    let report: PublishPlannerReport
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                stagesDetailCard
+                chapterMilestonesCard
+                launchReadinessCard
+                overridesCollapsibleCard
+            }
+            .padding(18)
+        }
+    }
+
+    private var stagesDetailCard: some View {
+        OmniCollapsibleCard(
+            id: "publish.overview.stages",
+            title: "DETAILED WORKLOAD BREAKDOWN",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            trailing: {
+                Text("TOTAL REMAINING: \(PublishPlannerEngine.formatNumber(report.totalWorkdaysNeeded)) WORKDAYS")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(OmniTheme.highlight)
             }
-
-            if report.totalWorkdaysNeeded > 0 {
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        ForEach(report.stages.filter { $0.workdays > 0 }) { stage in
-                            let frac = stage.workdays / totalDays
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(colorForStage(stage.id))
-                                .frame(width: max(6, (geo.size.width - 10) * frac))
-                                .help("\(stage.title): \(PublishPlannerEngine.formatNumber(stage.workdays)) workdays")
-                        }
-                    }
-                }
-                .frame(height: 10)
-            } else {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(OmniTheme.statusSuccess.opacity(0.65))
-                    .frame(height: 8)
-            }
-
-            VStack(spacing: 7) {
+        ) {
+            VStack(spacing: 8) {
                 ForEach(report.stages) { stage in
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(stage.isComplete ? OmniTheme.statusSuccess : colorForStage(stage.id))
-                            .frame(width: 4, height: 28)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(stage.title)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(OmniTheme.textPrimary)
+                                Text(stage.subtitle)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                            }
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(stage.title)
-                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+
+                            Text(stage.rateSummary)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(OmniTheme.textMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(OmniTheme.bgDeep.opacity(0.6)))
+
+                            Text(stage.unitSummary)
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                                 .foregroundColor(OmniTheme.textPrimary)
-                            Text(stage.subtitle)
-                                .font(.system(size: 10.5))
-                                .foregroundColor(OmniTheme.textSecondary)
+                                .frame(width: 56, alignment: .trailing)
+
+                            Text("\(PublishPlannerEngine.formatNumber(stage.workdays))d")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(stage.isComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
+                                .frame(width: 50, alignment: .trailing)
+
+                            stageAction(stage: stage)
+                                .frame(width: 112, alignment: .trailing)
                         }
 
-                        Spacer()
-
-                        Text(stage.rateSummary)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(OmniTheme.textMuted)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(OmniTheme.bgDeep.opacity(0.6)))
-
-                        Text(stage.unitSummary)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(OmniTheme.textPrimary)
-                            .frame(width: 56, alignment: .trailing)
-
-                        Text("\(PublishPlannerEngine.formatNumber(stage.workdays))d")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(stage.isComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
-                            .frame(width: 50, alignment: .trailing)
-
-                        stageActionControl(stage: stage, plan: plan)
-                            .frame(width: 112, alignment: .trailing)
+                        OmniProgressBar(progress: stage.completionRatio, height: 5)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(OmniTheme.bgCard.opacity(0.45)))
                 }
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     @ViewBuilder
-    private func stageActionControl(stage: PublishPlannerStageEstimate, plan: ProjectPublishPlan) -> some View {
+    private func stageAction(stage: PublishPlannerStageEstimate) -> some View {
         switch stage.id {
         case .missingArt:
             Button("Story →") {
@@ -513,97 +1163,196 @@ public struct PublishOverviewView: View {
                 .pointingHandCursor()
             }
 
-        case .printUploadBuffer:
-            Button(plan.isPrintUploadBufferDone ? "Done ✓" : "Mark Done") {
-                vaultStore.updateProjectPublishPlan { $0.isPrintUploadBufferDone.toggle() }
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 10, weight: .bold))
-            .foregroundColor(plan.isPrintUploadBufferDone ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3.5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(plan.isPrintUploadBufferDone ? OmniTheme.statusSuccess.opacity(0.16) : OmniTheme.bgDeep.opacity(0.7)))
-            .pointingHandCursor()
-
-        case .contingency:
-            Text("Buffer")
+        case .printUploadBuffer, .contingency:
+            Text("Auto")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(OmniTheme.textMuted)
         }
     }
 
-    // MARK: - Pace & Bottleneck Advisor
-
-    private func paceAdvisorCard(report: PublishPlannerReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                OmniIcon(.sparkle, size: 12, color: OmniTheme.highlight)
-                Text("PACE & BOTTLENECK ADVISOR")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-            }
-
-            HStack(spacing: 6) {
-                Text("BOTTLENECK:")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(OmniTheme.textMuted)
-                Text(report.paceAdvice.bottleneckStageTitle)
+    private var chapterMilestonesCard: some View {
+        OmniCollapsibleCard(
+            id: "publish.overview.milestones",
+            title: "CHAPTER MILESTONES & SPEECH-BUBBLE TRACKING",
+            subtitle: "Up-to-date Chapter PDFs automatically count as Lettered ✓",
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            headerSpacing: 10
+        ) {
+            if report.chapterMilestones.isEmpty {
+                HStack(spacing: 10) {
+                    OmniIcon(.scenes, size: 16, color: OmniTheme.textMuted)
+                    Text("No story chapters created yet. Add chapters in Story → Chapters to track per-chapter milestones.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(OmniTheme.textSecondary)
+                    Spacer()
+                    Button("Open Story →") {
+                        navState.openSubTab("story.chapters", in: .story)
+                    }
+                    .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(OmniTheme.highlight)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(report.paceAdvice.options.enumerated()), id: \.offset) { _, option in
-                    HStack(alignment: .top, spacing: 7) {
-                        Circle()
-                            .fill(OmniTheme.highlight)
-                            .frame(width: 5, height: 5)
-                            .padding(.top, 5)
-                        Text(option)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(OmniTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    .pointingHandCursor()
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.35)))
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(report.chapterMilestones) { milestone in
+                        chapterMilestoneRow(milestone: milestone)
                     }
                 }
             }
-
-            if let recommendedDate = report.paceAdvice.recommendedPublishDate {
-                Button("Shift Planned Publish Date to \(formattedDateShort(recommendedDate))") {
-                    vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = recommendedDate }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
-                .pointingHandCursor()
-            }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
-    // MARK: - Launch Readiness Checklist
+    private func chapterMilestoneRow(milestone: ChapterMilestoneEstimate) -> some View {
+        let ch = milestone.chapter
+        let totalUnits = max(1, milestone.effectivePages * 2)
+        let doneUnits = milestone.finishedArtPages + milestone.letteredPages
+        let progress = Double(doneUnits) / Double(totalUnits)
 
-    private func launchReadinessCard(report: PublishPlannerReport) -> some View {
-        let passedCount = report.readinessItems.filter(\.isPassed).count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(Color(hex: ch.colorHex))
+                    .frame(width: 9, height: 9)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                OmniIcon(.checklist, size: 12, color: OmniTheme.statusSuccess)
-                Text("LAUNCH READINESS (\(passedCount)/\(report.readinessItems.count))")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: "%02d · %@", milestone.chapterIndex + 1, ch.title))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(OmniTheme.textPrimary)
+                        .lineLimit(1)
+
+                    Text("Art: \(milestone.finishedArtPages) ✓ / \(ch.targetPages) (\(milestone.missingArtPages) missing, \(milestone.unfinishedArtPages) unfinished)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(OmniTheme.textSecondary)
+                }
+                .frame(minWidth: 220, alignment: .leading)
+
                 Spacer()
+
+                if milestone.letteringSource == .chapterPDF {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 10))
+                        Text("PDF AUTO ✓ (\(milestone.letteredPages)/\(milestone.effectivePages)p)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    }
+                    .foregroundColor(OmniTheme.statusSuccess)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(OmniTheme.statusSuccess.opacity(0.15)))
+                } else {
+                    HStack(spacing: 6) {
+                        if milestone.hasOutdatedPDF {
+                            Text("PDF OUTDATED")
+                                .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                .foregroundColor(OmniTheme.statusWarning)
+                        }
+
+                        Button {
+                            vaultStore.setChapterLetteringProgress(
+                                chapterId: ch.id,
+                                isComplete: !ch.isLetteringComplete,
+                                letteredPagesOverride: ch.letteredPagesOverride
+                            )
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: ch.isLetteringComplete ? "checkmark.circle.fill" : "text.bubble")
+                                    .font(.system(size: 10))
+                                Text(ch.isLetteringComplete ? "Lettered ✓" : "Mark Lettered")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundColor(ch.isLetteringComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.16) : OmniTheme.bgDeep.opacity(0.75)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+
+                        if !ch.isLetteringComplete {
+                            HStack(spacing: 4) {
+                                Button("-") {
+                                    let next = max(0, milestone.letteredPages - 1)
+                                    vaultStore.setChapterLetteringProgress(
+                                        chapterId: ch.id,
+                                        isComplete: false,
+                                        letteredPagesOverride: next == 0 ? nil : next
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(OmniTheme.textPrimary)
+                                .frame(width: 20, height: 20)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
+                                .pointingHandCursor()
+
+                                Text("\(milestone.letteredPages)/\(milestone.effectivePages)p")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(OmniTheme.textPrimary)
+                                    .frame(minWidth: 46, alignment: .center)
+
+                                Button("+") {
+                                    let next = min(milestone.effectivePages, milestone.letteredPages + 1)
+                                    vaultStore.setChapterLetteringProgress(
+                                        chapterId: ch.id,
+                                        isComplete: next >= milestone.effectivePages,
+                                        letteredPagesOverride: next
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(OmniTheme.textPrimary)
+                                .frame(width: 20, height: 20)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
+                                .pointingHandCursor()
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(milestone.isComplete ? "Done ✓" : shortDate(milestone.projectedCompletionDate))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(milestone.isComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
+                    Text(milestone.isComplete ? "0d left" : "\(PublishPlannerEngine.formatNumber(milestone.remainingWorkdays))d work")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(OmniTheme.textMuted)
+                }
+                .frame(width: 96, alignment: .trailing)
             }
 
-            VStack(spacing: 6) {
+            OmniProgressBar(progress: progress, height: 5)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(milestone.isComplete ? OmniTheme.statusSuccess.opacity(0.35) : OmniTheme.borderSubtle, lineWidth: 0.8))
+    }
+
+    private var launchReadinessCard: some View {
+        let passedCount = report.readinessItems.filter(\.isPassed).count
+
+        return OmniCollapsibleCard(
+            id: "publish.overview.readiness",
+            title: "LAUNCH READINESS (\(passedCount)/\(report.readinessItems.count))",
+            icon: .checklist,
+            iconColor: OmniTheme.statusSuccess,
+            padding: 16,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            headerSpacing: 10
+        ) {
+            OmniProgressBar(
+                progress: report.readinessItems.isEmpty ? 0 : Double(passedCount) / Double(report.readinessItems.count),
+                height: 6
+            )
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 8)], spacing: 8) {
                 ForEach(report.readinessItems) { item in
                     HStack(spacing: 8) {
                         Button {
@@ -629,16 +1378,12 @@ public struct PublishOverviewView: View {
                         }
                         Spacer()
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.bgCard.opacity(0.4)))
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
     }
 
     private func toggleManualReadinessKey(_ key: String) {
@@ -652,202 +1397,43 @@ public struct PublishOverviewView: View {
         }
     }
 
-    // MARK: - Chapter Milestones & Lettering Progress
-
-    private func chapterMilestonesCard(report: PublishPlannerReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("CHAPTER MILESTONE SCHEDULE & SPEECH-BUBBLE TRACKING")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
-                Text("Chapters with an up-to-date PDF automatically count as Lettered ✓")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(OmniTheme.textMuted)
-            }
-
-            if report.chapterMilestones.isEmpty {
-                HStack(spacing: 10) {
-                    OmniIcon(.scenes, size: 16, color: OmniTheme.textMuted)
-                    Text("No story chapters created yet. Add chapters in Story → Chapters to compute per-chapter deadlines.")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(OmniTheme.textSecondary)
-                    Spacer()
-                    Button("Open Story →") {
-                        navState.openSubTab("story.chapters", in: .story)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(OmniTheme.highlight)
-                    .pointingHandCursor()
-                }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.35)))
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(report.chapterMilestones) { milestone in
-                        chapterMilestoneRow(milestone: milestone)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
-    }
-
-    private func chapterMilestoneRow(milestone: ChapterMilestoneEstimate) -> some View {
-        let ch = milestone.chapter
-
-        return HStack(spacing: 10) {
-            Circle()
-                .fill(Color(hex: ch.colorHex))
-                .frame(width: 9, height: 9)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "%02d · %@", milestone.chapterIndex + 1, ch.title))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(OmniTheme.textPrimary)
-                    .lineLimit(1)
-
-                Text("Art: \(milestone.finishedArtPages) ✓ / \(ch.targetPages) target (\(milestone.missingArtPages) missing, \(milestone.unfinishedArtPages) unfinished)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(OmniTheme.textSecondary)
-            }
-            .frame(minWidth: 210, alignment: .leading)
-
-            Spacer()
-
-            // Inline Lettering Control
-            if milestone.letteringSource == .chapterPDF {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 10))
-                    Text("PDF AUTO ✓ (\(milestone.letteredPages)/\(milestone.effectivePages)p)")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                }
-                .foregroundColor(OmniTheme.statusSuccess)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(OmniTheme.statusSuccess.opacity(0.15)))
-            } else {
-                HStack(spacing: 6) {
-                    if milestone.hasOutdatedPDF {
-                        Text("PDF OUTDATED")
+    private var overridesCollapsibleCard: some View {
+        OmniCollapsibleCard(
+            id: "publish.overview.overrides",
+            title: "PER-PROJECT SCHEDULE OVERRIDES",
+            defaultExpanded: false,
+            padding: 14,
+            cornerRadius: 14,
+            fillOpacity: 0.5,
+            titleColor: OmniTheme.textPrimary,
+            headerSpacing: 10,
+            trailing: {
+                HStack(spacing: 8) {
+                    if plan.hasScheduleOverrides {
+                        Text("ACTIVE")
                             .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                            .foregroundColor(OmniTheme.statusWarning)
-                    }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(OmniTheme.highlight))
 
-                    Button {
-                        vaultStore.setChapterLetteringProgress(
-                            chapterId: ch.id,
-                            isComplete: !ch.isLetteringComplete,
-                            letteredPagesOverride: ch.letteredPagesOverride
-                        )
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: ch.isLetteringComplete ? "checkmark.circle.fill" : "text.bubble")
-                                .font(.system(size: 10))
-                            Text(ch.isLetteringComplete ? "Lettered ✓" : "Mark Lettered")
-                                .font(.system(size: 10, weight: .bold))
+                        Button("Reset to Global Defaults") {
+                            vaultStore.clearProjectPlannerOverrides()
                         }
-                        .foregroundColor(ch.isLetteringComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.16) : OmniTheme.bgDeep.opacity(0.75)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 0.7))
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
-
-                    if !ch.isLetteringComplete {
-                        HStack(spacing: 4) {
-                            Button("-") {
-                                let next = max(0, milestone.letteredPages - 1)
-                                vaultStore.setChapterLetteringProgress(
-                                    chapterId: ch.id,
-                                    isComplete: false,
-                                    letteredPagesOverride: next == 0 ? nil : next
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(OmniTheme.textPrimary)
-                            .frame(width: 20, height: 20)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
-                            .pointingHandCursor()
-
-                            Text("\(milestone.letteredPages)/\(milestone.effectivePages)p")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textPrimary)
-                                .frame(minWidth: 46, alignment: .center)
-
-                            Button("+") {
-                                let next = min(milestone.effectivePages, milestone.letteredPages + 1)
-                                vaultStore.setChapterLetteringProgress(
-                                    chapterId: ch.id,
-                                    isComplete: next >= milestone.effectivePages,
-                                    letteredPagesOverride: next
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(OmniTheme.textPrimary)
-                            .frame(width: 20, height: 20)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
-                            .pointingHandCursor()
-                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(OmniTheme.highlight)
+                        .pointingHandCursor()
                     }
                 }
             }
-
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(milestone.isComplete ? "Done ✓" : formattedDateShort(milestone.projectedCompletionDate))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(milestone.isComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
-                Text(milestone.isComplete ? "0d left" : "\(PublishPlannerEngine.formatNumber(milestone.remainingWorkdays))d work")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(OmniTheme.textMuted)
-            }
-            .frame(width: 96, alignment: .trailing)
+        ) {
+            ProjectPlannerOverridesCard(vaultStore: vaultStore, plan: plan, rates: report.effectiveRates)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgCard.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(milestone.isComplete ? OmniTheme.statusSuccess.opacity(0.35) : OmniTheme.borderSubtle, lineWidth: 0.8))
-    }
-
-    // MARK: - Formatting & Palette
-
-    private func colorForStatus(_ status: PublishRunwayStatus) -> Color {
-        switch status {
-        case .onTrack, .complete: return OmniTheme.statusSuccess
-        case .tight: return OmniTheme.statusWarning
-        case .behind: return OmniTheme.highlight
-        case .noDateSet: return OmniTheme.textMuted
-        }
-    }
-
-    private func colorForStage(_ stageId: PublishPlannerStageId) -> Color {
-        switch stageId {
-        case .missingArt: return OmniTheme.highlight
-        case .unfinishedArt: return OmniTheme.statusWarning
-        case .speechBubbles: return OmniTheme.accentTeal
-        case .coverProofreading: return OmniTheme.crimson
-        case .printUploadBuffer: return OmniTheme.burgundy
-        case .contingency: return OmniTheme.textMuted
-        }
-    }
-
-    private func formattedDateShort(_ date: Date) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "MMM d, yyyy"
-        return df.string(from: date)
     }
 }
 
-// MARK: - Collapsible Per-Project Overrides Card
+// MARK: - Per-Project Overrides Grid
 
 private struct ProjectPlannerOverridesCard: View {
     @ObservedObject var vaultStore: VaultStore
@@ -856,23 +1442,6 @@ private struct ProjectPlannerOverridesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("PER-PROJECT SCHEDULE OVERRIDES")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundColor(OmniTheme.highlight)
-                Spacer()
-                if plan.hasScheduleOverrides {
-                    Button("Reset to Global Defaults") {
-                        vaultStore.clearProjectPlannerOverrides()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(OmniTheme.highlight)
-                    .pointingHandCursor()
-                }
-            }
-
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
                 overrideDoubleRow(
                     title: "Missing Art (p/day)",
@@ -946,24 +1515,6 @@ private struct ProjectPlannerOverridesCard: View {
                     }
                 )
 
-                overrideDoubleRow(
-                    title: "Print Upload Buffer (days)",
-                    isOverridden: plan.printUploadBufferDaysOverride != nil,
-                    value: rates.printUploadBufferDays,
-                    range: 0.0...60.0,
-                    step: 1.0,
-                    onToggleOverride: { enabled in
-                        vaultStore.updateProjectPublishPlan {
-                            $0.printUploadBufferDaysOverride = enabled ? rates.printUploadBufferDays : nil
-                        }
-                    },
-                    onStep: { next in
-                        vaultStore.updateProjectPublishPlan {
-                            $0.printUploadBufferDaysOverride = PublishPlannerSettings.clampDays(next)
-                        }
-                    }
-                )
-
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Planned Off-Days")
@@ -974,8 +1525,7 @@ private struct ProjectPlannerOverridesCard: View {
                             .foregroundColor(OmniTheme.highlight)
                     }
                     Spacer()
-                    Stepper(
-                        "",
+                    OmniStepper(
                         value: Binding(
                             get: { plan.plannedOffDays },
                             set: { next in
@@ -985,7 +1535,6 @@ private struct ProjectPlannerOverridesCard: View {
                         in: 0...180,
                         step: 1
                     )
-                    .labelsHidden()
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
@@ -1037,9 +1586,7 @@ private struct ProjectPlannerOverridesCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(OmniTheme.bgDeep.opacity(0.54)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.highlight.opacity(0.35), lineWidth: 1.0))
+        .padding(.top, 4)
     }
 
     private func overrideDoubleRow(
@@ -1073,12 +1620,34 @@ private struct ProjectPlannerOverridesCard: View {
                 .toggleStyle(.checkbox)
 
             if isOverridden {
-                Stepper("", value: Binding(get: { value }, set: onStep), in: range, step: step)
-                    .labelsHidden()
+                OmniStepper(
+                    value: Binding(get: { value }, set: onStep),
+                    in: range,
+                    step: step
+                )
             }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgCard.opacity(0.45)))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(isOverridden ? OmniTheme.highlight.opacity(0.4) : OmniTheme.borderSubtle, lineWidth: 0.8))
     }
+}
+
+// MARK: - Shared Formatting Helpers
+
+private func statusColor(for status: PublishRunwayStatus) -> Color {
+    switch status {
+    case .onTrack, .complete: return OmniTheme.statusSuccess
+    case .tight: return OmniTheme.statusWarning
+    case .behind: return OmniTheme.highlight
+    case .noDateSet: return OmniTheme.textMuted
+    }
+}
+
+private func shortDate(_ date: Date) -> String {
+    OmniFormatters.mediumDate(date)
+}
+
+private func tinyDate(_ date: Date) -> String {
+    OmniFormatters.shortMonthDay(date)
 }

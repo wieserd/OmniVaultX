@@ -255,54 +255,49 @@ public struct CharactersOverviewView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Overall Banner
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("OVERALL QUOTA FULFILLMENT")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .tracking(1.1)
-                            .foregroundColor(OmniTheme.textMuted)
-                        Text("\(pct)%")
-                            .font(.system(size: 30, weight: .heavy, design: .monospaced))
-                            .foregroundColor(pctColor)
-                        Text("\(report.metQuotaRules)/\(report.totalQuotaRules) rules met")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(OmniTheme.textSecondary)
-                    }
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 11).fill(OmniTheme.bgCard.opacity(0.65)))
-                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(pctColor.opacity(0.45), lineWidth: 0.9))
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            summaryPill(label: "FULFILLED", value: "\(report.totalFulfilledCappedCount)/\(report.totalRequiredCount) pages", tint: OmniTheme.statusSuccess)
-                            summaryPill(label: "MISSING", value: "\(report.totalMissingCount) needed", tint: report.totalMissingCount > 0 ? OmniTheme.statusWarning : OmniTheme.statusSuccess)
-                            summaryPill(label: "ACTIVE CATEGORIES", value: "\(report.activeCategories.count)", tint: OmniTheme.highlight)
-                            summaryPill(label: "SCOPE", value: "\(report.scope.label)\(report.leadOnly ? " · Lead" : "")", tint: OmniTheme.textPrimary)
+                OmniCollapsibleCard(
+                    id: "characters.overview.overall",
+                    title: "OVERALL QUOTA FULFILLMENT",
+                    padding: 14,
+                    cornerRadius: 13,
+                    fillOpacity: 0.55
+                ) {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(pct)%")
+                                .font(.system(size: 30, weight: .heavy, design: .monospaced))
+                                .foregroundColor(pctColor)
+                            Text("\(report.metQuotaRules)/\(report.totalQuotaRules) rules met")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(OmniTheme.textSecondary)
                         }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(OmniTheme.bgCard.opacity(0.65)))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(pctColor.opacity(0.45), lineWidth: 0.9))
 
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(OmniTheme.bgCard.opacity(0.7))
-                                Capsule()
-                                    .fill(pctColor)
-                                    .frame(width: max(report.totalFulfilledCappedCount > 0 ? 6 : 0, geo.size.width * CGFloat(report.overallFulfillmentPercent / 100.0)))
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 10) {
+                                summaryPill(label: "FULFILLED", value: "\(report.totalFulfilledCappedCount)/\(report.totalRequiredCount) pages", tint: OmniTheme.statusSuccess)
+                                summaryPill(label: "MISSING", value: "\(report.totalMissingCount) needed", tint: report.totalMissingCount > 0 ? OmniTheme.statusWarning : OmniTheme.statusSuccess)
+                                summaryPill(label: "ACTIVE CATEGORIES", value: "\(report.activeCategories.count)", tint: OmniTheme.highlight)
+                                summaryPill(label: "SCOPE", value: "\(report.scope.label)\(report.leadOnly ? " · Lead" : "")", tint: OmniTheme.textPrimary)
                             }
+
+                            OmniProgressBar(progress: report.overallFulfillmentPercent / 100.0, height: 6)
                         }
-                        .frame(height: 8)
+                        Spacer()
                     }
-                    Spacer()
                 }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.55)))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
 
                 // Active Category Cards
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("ACTIVE QUOTA CATEGORIES (\(report.activeCategories.count))")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .tracking(1.2)
-                        .foregroundColor(OmniTheme.textSecondary)
-
+                OmniCollapsibleCard(
+                    id: "characters.overview.categories",
+                    title: "ACTIVE QUOTA CATEGORIES (\(report.activeCategories.count))",
+                    padding: 14,
+                    cornerRadius: 13,
+                    fillOpacity: 0.5,
+                    headerSpacing: 10
+                ) {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 10)], spacing: 10) {
                         ForEach(report.activeCategories) { cat in
                             let tint: Color = cat.totalMissingCount == 0
@@ -326,15 +321,7 @@ public struct CharactersOverviewView: View {
                                             .foregroundColor(tint)
                                     }
 
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule().fill(OmniTheme.bgDeep.opacity(0.8))
-                                            Capsule()
-                                                .fill(tint)
-                                                .frame(width: max(cat.totalFulfilledCappedCount > 0 ? 4 : 0, geo.size.width * CGFloat(cat.fulfillmentPercent / 100.0)))
-                                        }
-                                    }
-                                    .frame(height: 6)
+                                    OmniProgressBar(progress: cat.fulfillmentPercent / 100.0, height: 6)
 
                                     HStack {
                                         Text("\(cat.metRuleCount)/\(cat.totalRuleCount) met · \(cat.tagNames.count) tag(s)")
@@ -358,17 +345,16 @@ public struct CharactersOverviewView: View {
                         }
                     }
                 }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.5)))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
 
                 // By Character Fulfillment Table
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("CAST FULFILLMENT BREAKDOWN")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .tracking(1.2)
-                        .foregroundColor(OmniTheme.textSecondary)
-
+                OmniCollapsibleCard(
+                    id: "characters.overview.cast",
+                    title: "CAST FULFILLMENT BREAKDOWN",
+                    padding: 14,
+                    cornerRadius: 13,
+                    fillOpacity: 0.5,
+                    headerSpacing: 10
+                ) {
                     let rollups = vaultStore.characterQuotaMissingOnly
                         ? report.characterRollups.filter { $0.totalMissingCount > 0 }
                         : report.characterRollups
@@ -385,9 +371,6 @@ public struct CharactersOverviewView: View {
                         }
                     }
                 }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.5)))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
             }
             .padding(16)
         }
@@ -445,15 +428,7 @@ public struct CharactersOverviewView: View {
                 .frame(width: 210, alignment: .leading)
 
                 if rollup.totalRuleCount > 0 {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                            Capsule()
-                                .fill(tint)
-                                .frame(width: max(rollup.totalFulfilledCappedCount > 0 ? 4 : 0, geo.size.width * CGFloat(rollup.fulfillmentPercent / 100.0)))
-                        }
-                    }
-                    .frame(height: 7)
+                    OmniProgressBar(progress: rollup.fulfillmentPercent / 100.0, height: 6)
 
                     Text(String(format: "%.0f%%", rollup.fulfillmentPercent))
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -759,15 +734,7 @@ public struct CharactersOverviewView: View {
                                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                                                 .foregroundColor(tint)
                                         }
-                                        GeometryReader { geo in
-                                            ZStack(alignment: .leading) {
-                                                Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                                                Capsule()
-                                                    .fill(tint)
-                                                    .frame(width: max(status.existingCount > 0 ? 4 : 0, geo.size.width * CGFloat(status.fulfillmentPercent / 100.0)))
-                                            }
-                                        }
-                                        .frame(height: 5)
+                                        OmniProgressBar(progress: status.fulfillmentPercent / 100.0, height: 5)
                                     }
                                     .padding(7)
                                     .background(RoundedRectangle(cornerRadius: 7).fill(selected ? OmniTheme.burgundy.opacity(0.35) : OmniTheme.bgCard.opacity(0.45)))

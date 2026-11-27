@@ -3,8 +3,7 @@ import SwiftUI
 // MARK: - Shared Formatting & Card Styling Helpers
 
 private func formatVaultBytes(_ bytes: Int64) -> String {
-    guard bytes > 0 else { return "0 KB" }
-    return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    OmniFormatters.fileBytes(bytes)
 }
 
 private func vaultSeverityColor(_ severity: VaultAuditSeverity) -> Color {
@@ -28,31 +27,6 @@ private func vaultFilterQuickButton(title: String = "Filter →", tint: Color = 
     }
     .buttonStyle(.plain)
     .pointingHandCursor()
-}
-
-private func vaultCardContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-        content()
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 13).fill(OmniTheme.bgDeep.opacity(0.5)))
-    .overlay(RoundedRectangle(cornerRadius: 13).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
-}
-
-private func vaultSectionTitle(_ title: String, subtitle: String? = nil) -> some View {
-    HStack(spacing: 8) {
-        Text(title)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .tracking(1.2)
-            .foregroundColor(OmniTheme.textSecondary)
-        Spacer()
-        if let subtitle {
-            Text(subtitle)
-                .font(.system(size: 10))
-                .foregroundColor(OmniTheme.textMuted)
-        }
-    }
 }
 
 @MainActor
@@ -198,8 +172,14 @@ public struct VaultOverviewStatusHealthSectionView: View {
         let wf = analytics.workflowBreakdown
         let total = max(1, wf.totalCount)
 
-        return vaultCardContainer {
-            vaultSectionTitle("PRODUCTION WORKFLOW BREAKDOWN", subtitle: "Click Rework, Upscaling, or Ready to filter Vault Assets")
+        return OmniCollapsibleCard(
+            id: "vault.overview.workflow",
+            title: "PRODUCTION WORKFLOW BREAKDOWN",
+            subtitle: "Click Rework, Upscaling, or Ready to filter Vault Assets",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
 
             GeometryReader { geo in
                 HStack(spacing: 2) {
@@ -271,9 +251,14 @@ public struct VaultOverviewStatusHealthSectionView: View {
 
     private var liveDatabaseHygieneCard: some View {
         let dbChecks = analytics.hygieneChecks.filter { !$0.requiresDiskScan }
-        return vaultCardContainer {
-            vaultSectionTitle("LIVE LIBRARY HYGIENE & PRINT QUALITY", subtitle: "Click row to inspect · click Filter → to browse in Assets")
-
+        return OmniCollapsibleCard(
+            id: "vault.overview.hygiene",
+            title: "LIVE LIBRARY HYGIENE & PRINT QUALITY",
+            subtitle: "Click row to inspect · click Filter → to browse in Assets",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(dbChecks) { check in
                     hygieneCheckCard(check)
@@ -286,44 +271,44 @@ public struct VaultOverviewStatusHealthSectionView: View {
         let diskChecks = analytics.hygieneChecks.filter { $0.requiresDiskScan }
         let outOfSyncCount = vaultStore.vaultHealthReport?.metadataOutOfSyncAssets.count ?? 0
 
-        return vaultCardContainer {
-            HStack(spacing: 8) {
-                Text("DISK FILES & EMBEDDED METADATA INTEGRITY")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-
-                if vaultStore.isScanningVaultHealth {
-                    ProgressView().controlSize(.mini).tint(OmniTheme.highlight)
-                    Text("Scanning disk files…")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(OmniTheme.textMuted)
-                }
-
-                Spacer()
-
-                if outOfSyncCount > 0 {
-                    Button {
-                        vaultStore.reembedAllOutOfSyncMetadata()
-                    } label: {
-                        HStack(spacing: 5) {
-                            if vaultStore.isRepairingMetadata {
-                                ProgressView().controlSize(.mini).tint(.white)
-                            }
-                            Text(vaultStore.isRepairingMetadata ? "Repairing…" : "Repair All Metadata (\(outOfSyncCount))")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
+        return OmniCollapsibleCard(
+            id: "vault.overview.disk_integrity",
+            title: "DISK FILES & EMBEDDED METADATA INTEGRITY",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5,
+            trailing: {
+                HStack(spacing: 8) {
+                    if vaultStore.isScanningVaultHealth {
+                        ProgressView().controlSize(.mini).tint(OmniTheme.highlight)
+                        Text("Scanning disk files…")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(OmniTheme.textMuted)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(vaultStore.isRepairingMetadata)
-                    .pointingHandCursor()
+
+                    if outOfSyncCount > 0 {
+                        Button {
+                            vaultStore.reembedAllOutOfSyncMetadata()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if vaultStore.isRepairingMetadata {
+                                    ProgressView().controlSize(.mini).tint(.white)
+                                }
+                                Text(vaultStore.isRepairingMetadata ? "Repairing…" : "Repair All Metadata (\(outOfSyncCount))")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.redGradient))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(vaultStore.isRepairingMetadata)
+                        .pointingHandCursor()
+                    }
                 }
             }
-
+        ) {
             if !analytics.hasDiskHealthScan && !vaultStore.isScanningVaultHealth {
                 HStack(spacing: 12) {
                     Text("Disk scan has not run yet for this project.")
@@ -518,8 +503,14 @@ public struct VaultOverviewPoolReserveSectionView: View {
     }
 
     private func characterReserveCard(rows: [VaultCharacterReserveRow]) -> some View {
-        vaultCardContainer {
-            vaultSectionTitle("CHARACTER INVENTORY & FRESH RESERVE", subtitle: "Unused assets determine how much fresh art remains before Story placement")
+        OmniCollapsibleCard(
+            id: "vault.overview.character_reserve",
+            title: "CHARACTER INVENTORY & FRESH RESERVE",
+            subtitle: "Unused assets determine how much fresh art remains before Story placement",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
 
             if rows.isEmpty {
                 Text("No characters created in this project yet. Add cast members in Characters (⌘3).")
@@ -1059,9 +1050,14 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
     }
 
     private var categoryCoverageCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("\(TagTaxonomy.categories.count)-CATEGORY TAXONOMY COVERAGE", subtitle: "Click a category to inspect top tags and missing assets")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.category_coverage",
+            title: "\(TagTaxonomy.categories.count)-CATEGORY TAXONOMY COVERAGE",
+            subtitle: "Click a category to inspect top tags and missing assets",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(analytics.categoryCoverage) { cov in
                     let selected = vaultStore.vaultOverviewSelection == .tagCategory(categoryId: cov.category.id)
@@ -1084,15 +1080,7 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
                                     .foregroundColor(pctColor)
                             }
 
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(OmniTheme.bgDeep.opacity(0.8))
-                                    Capsule()
-                                        .fill(pctColor)
-                                        .frame(width: max(cov.coveredAssetCount > 0 ? 4 : 0, geo.size.width * CGFloat(cov.coveragePercent / 100.0)))
-                                }
-                            }
-                            .frame(height: 6)
+                            OmniProgressBar(progress: cov.coveragePercent / 100.0, height: 6)
 
                             HStack(spacing: 6) {
                                 Text("\(cov.coveredAssetCount)/\(analytics.totalAssets) assets · \(cov.usedTagCount)/\(cov.totalKnownTagCount) tags used")
@@ -1127,9 +1115,14 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
     }
 
     private var mergeCandidatesCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("NEAR-DUPLICATE CUSTOM TAG MERGES", subtitle: "Canonical tags are protected; merging transfers all assets cleanly")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.tag_merges",
+            title: "NEAR-DUPLICATE CUSTOM TAG MERGES",
+            subtitle: "Canonical tags are protected; merging transfers all assets cleanly",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             VStack(spacing: 8) {
                 ForEach(analytics.tagMergeCandidates) { candidate in
                     let selected = vaultStore.vaultOverviewSelection == .tagMergeCandidate(
@@ -1206,9 +1199,14 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
     }
 
     private var topTagsCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("MOST USED TAGS (\(min(24, analytics.topTags.count)))", subtitle: "Click a tag to inspect in Inspector or filter Assets")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.top_tags",
+            title: "MOST USED TAGS (\(min(24, analytics.topTags.count)))",
+            subtitle: "Click a tag to inspect in Inspector or filter Assets",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             if analytics.topTags.isEmpty {
                 Text("No tags assigned to Vault images yet.")
                     .font(.system(size: 11.5))
@@ -1259,13 +1257,13 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
     }
 
     private var unusedCustomTagsCard: some View {
-        vaultCardContainer {
-            HStack {
-                Text("UNUSED CUSTOM TAGS (\(analytics.unusedCustomTags.count))")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundColor(OmniTheme.textSecondary)
-                Spacer()
+        OmniCollapsibleCard(
+            id: "vault.overview.unused_tags",
+            title: "UNUSED CUSTOM TAGS (\(analytics.unusedCustomTags.count))",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5,
+            trailing: {
                 if !analytics.unusedCustomTags.isEmpty {
                     Button {
                         onRequestCleanAllUnused()
@@ -1281,7 +1279,7 @@ public struct VaultOverviewTagsTaxonomySectionView: View {
                     .pointingHandCursor()
                 }
             }
-
+        ) {
             if analytics.unusedCustomTags.isEmpty {
                 Text("No unused custom tags found. All custom tags are attached to at least one asset (canonical tags are preserved).")
                     .font(.system(size: 11.5))
@@ -1351,9 +1349,14 @@ public struct VaultOverviewModelsSpecsSectionView: View {
     }
 
     private var modelsTableCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("AI MODELS & STORY HIT RATE", subtitle: "Shows which model renders get selected into comic chapters")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.models_table",
+            title: "AI MODELS & STORY HIT RATE",
+            subtitle: "Shows which model renders get selected into comic chapters",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text("MODEL / CHECKPOINT").frame(maxWidth: .infinity, alignment: .leading)
@@ -1404,15 +1407,7 @@ public struct VaultOverviewModelsSpecsSectionView: View {
                             .frame(width: 68, alignment: .center)
 
                         HStack(spacing: 6) {
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                                    Capsule()
-                                        .fill(hitTint)
-                                        .frame(width: max(row.inStoryCount > 0 ? 4 : 0, geo.size.width * CGFloat(min(100, row.hitRatePercent) / 100.0)))
-                                }
-                            }
-                            .frame(height: 6)
+                            OmniProgressBar(progress: min(100, row.hitRatePercent) / 100.0, height: 6)
 
                             Text(String(format: "%.0f%%", row.hitRatePercent))
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -1454,9 +1449,13 @@ public struct VaultOverviewModelsSpecsSectionView: View {
     }
 
     private var sourceToolsCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("GENERATION PIPELINES (SOURCE TOOL)")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.source_tools",
+            title: "GENERATION PIPELINES (SOURCE TOOL)",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 10)], spacing: 10) {
                 ForEach(analytics.sourceToolStats) { row in
                     let selected = vaultStore.vaultOverviewSelection == .sourceToolGroup(sourceTool: row.sourceTool)
@@ -1493,12 +1492,16 @@ public struct VaultOverviewModelsSpecsSectionView: View {
     }
 
     private var resolutionBucketsCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("RESOLUTION TIERS", subtitle: "Smallest pixel edge")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.resolution_tiers",
+            title: "RESOLUTION TIERS",
+            subtitle: "Smallest pixel edge",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             VStack(spacing: 8) {
-                ForEach(Array(analytics.resolutionBuckets.enumerated()), id: \.element.id) { idx, bucket in
-                    let tint: Color = idx == 0 ? OmniTheme.statusWarning : (idx >= 2 ? OmniTheme.statusSuccess : OmniTheme.highlight)
+                ForEach(analytics.resolutionBuckets) { bucket in
                     Button {
                         if !bucket.assetIds.isEmpty {
                             vaultStore.openVaultAssetsFiltered(navState: navState, assetIds: Set(bucket.assetIds))
@@ -1514,15 +1517,7 @@ public struct VaultOverviewModelsSpecsSectionView: View {
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(OmniTheme.textSecondary)
                             }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                                    Capsule()
-                                        .fill(tint)
-                                        .frame(width: max(bucket.count > 0 ? 4 : 0, geo.size.width * CGFloat(bucket.percent / 100.0)))
-                                }
-                            }
-                            .frame(height: 6)
+                            OmniProgressBar(progress: bucket.percent / 100.0, height: 6)
                         }
                         .contentShape(Rectangle())
                     }
@@ -1535,9 +1530,14 @@ public struct VaultOverviewModelsSpecsSectionView: View {
     }
 
     private var fileFormatsCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("FILE FORMATS & STORAGE", subtitle: "Click format to filter Assets")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.file_formats",
+            title: "FILE FORMATS & STORAGE",
+            subtitle: "Click format to filter Assets",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             VStack(spacing: 8) {
                 ForEach(analytics.formatStats) { row in
                     Button {
@@ -1553,15 +1553,7 @@ public struct VaultOverviewModelsSpecsSectionView: View {
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(OmniTheme.textSecondary)
                             }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(OmniTheme.bgDeep.opacity(0.85))
-                                    Capsule()
-                                        .fill(OmniTheme.burgundy.opacity(0.9))
-                                        .frame(width: max(row.count > 0 ? 4 : 0, geo.size.width * CGFloat(row.percent / 100.0)))
-                                }
-                            }
-                            .frame(height: 6)
+                            OmniProgressBar(progress: row.percent / 100.0, height: 6)
                         }
                         .contentShape(Rectangle())
                     }
@@ -1573,9 +1565,14 @@ public struct VaultOverviewModelsSpecsSectionView: View {
     }
 
     private var importTimelineCard: some View {
-        vaultCardContainer {
-            vaultSectionTitle("IMPORT ACTIVITY TIMELINE", subtitle: "Last \(analytics.importTimeline.count) period(s) · Green = Placed in Story")
-
+        OmniCollapsibleCard(
+            id: "vault.overview.import_timeline",
+            title: "IMPORT ACTIVITY TIMELINE",
+            subtitle: "Last \(analytics.importTimeline.count) period(s) · Green = Placed in Story",
+            padding: 14,
+            cornerRadius: 13,
+            fillOpacity: 0.5
+        ) {
             if analytics.importTimeline.isEmpty {
                 Text("No timestamped import history available.")
                     .font(.system(size: 11.5))

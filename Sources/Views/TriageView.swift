@@ -70,6 +70,8 @@ public struct TriageView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(vaultStore.batchProgress != nil)
+                .opacity(vaultStore.batchProgress != nil ? 0.5 : 1.0)
                 .pointingHandCursor()
 
                 // Preset Character Picker
@@ -165,6 +167,8 @@ public struct TriageView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.highlight.opacity(0.4), lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
+                .disabled(vaultStore.batchProgress != nil)
+                .opacity(vaultStore.batchProgress != nil ? 0.5 : 1.0)
                 .pointingHandCursor()
                 .popover(isPresented: $showPresetTagPicker) {
                     CategorizedTagPickerView(
@@ -273,7 +277,7 @@ public struct TriageView: View {
         VStack(spacing: 20) {
             Spacer()
 
-            if vaultStore.isImporting {
+            if vaultStore.isImporting && vaultStore.batchProgress?.isOverlayVisible != true {
                 VStack(spacing: 14) {
                     ProgressView()
                         .controlSize(.large)

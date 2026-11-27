@@ -6,6 +6,7 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 public final class SQLiteDatabase: @unchecked Sendable {
     private var db: OpaquePointer?
     private let lock = NSRecursiveLock()
+    private var transactionDepth: Int = 0
 
     public enum DatabaseError: LocalizedError {
         case openFailed(String)
@@ -36,6 +37,7 @@ public final class SQLiteDatabase: @unchecked Sendable {
         try execute(sql: "PRAGMA journal_mode = WAL;")
         try execute(sql: "PRAGMA foreign_keys = ON;")
         try execute(sql: "PRAGMA synchronous = NORMAL;")
+        try execute(sql: "PRAGMA busy_timeout = 5000;")
     }
 
     deinit {
@@ -62,14 +64,34 @@ public final class SQLiteDatabase: @unchecked Sendable {
     public func transaction<T>(_ block: () throws -> T) throws -> T {
         lock.lock()
         defer { lock.unlock() }
-        try executeRaw(sql: "BEGIN TRANSACTION;")
-        do {
-            let result = try block()
-            try executeRaw(sql: "COMMIT;")
-            return result
-        } catch {
-            try? executeRaw(sql: "ROLLBACK;")
-            throw error
+
+        let currentDepth = transactionDepth
+        if currentDepth == 0 {
+            try executeRaw(sql: "BEGIN IMMEDIATE;")
+            transactionDepth = 1
+            defer { transactionDepth = 0 }
+            do {
+                let result = try block()
+                try executeRaw(sql: "COMMIT;")
+                return result
+            } catch {
+                try? executeRaw(sql: "ROLLBACK;")
+                throw error
+            }
+        } else {
+            let savepointName = "sp_\(currentDepth)"
+            try executeRaw(sql: "SAVEPOINT \(savepointName);")
+            transactionDepth = currentDepth + 1
+            defer { transactionDepth = currentDepth }
+            do {
+                let result = try block()
+                try executeRaw(sql: "RELEASE SAVEPOINT \(savepointName);")
+                return result
+            } catch {
+                try? executeRaw(sql: "ROLLBACK TO SAVEPOINT \(savepointName);")
+                try? executeRaw(sql: "RELEASE SAVEPOINT \(savepointName);")
+                throw error
+            }
         }
     }
 
@@ -97,9 +119,17 @@ public final class SQLiteDatabase: @unchecked Sendable {
         bindParameters(statement: statement, bindings: bindings)
 
         var results: [T] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            if let stmt = statement {
-                results.append(try transform(stmt))
+        while true {
+            let stepResult = sqlite3_step(statement)
+            if stepResult == SQLITE_ROW {
+                if let stmt = statement {
+                    results.append(try transform(stmt))
+                }
+            } else if stepResult == SQLITE_DONE {
+                break
+            } else {
+                let errorMsg = String(cString: sqlite3_errmsg(db))
+                throw DatabaseError.stepFailed("\(errorMsg) [SQL: \(sql)]")
             }
         }
         return results

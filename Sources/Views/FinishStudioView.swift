@@ -103,16 +103,8 @@ public struct FinishStudioView: View {
                             .overlay(Capsule().stroke(report.isReadyToPublish ? OmniTheme.statusSuccess.opacity(0.55) : OmniTheme.borderSubtle, lineWidth: 0.8))
                     }
 
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.75))
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(report.isReadyToPublish ? OmniTheme.statusSuccess : OmniTheme.highlight)
-                                .frame(width: max(0, geo.size.width * report.completionRatio))
-                        }
-                    }
-                    .frame(height: 5)
-                    .frame(maxWidth: 360)
+                    OmniProgressBar(progress: report.completionRatio, height: 5)
+                        .frame(maxWidth: 360)
                 }
 
                 Spacer()

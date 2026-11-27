@@ -310,9 +310,12 @@ public struct DefineCharacterQuotasModalView: View {
                     Text("All:")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(OmniTheme.textSecondary)
-                    Stepper("\(batchFillCount)", value: $batchFillCount, in: quotaStep...500, step: quotaStep)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .fixedSize()
+                    OmniStepper(
+                        value: $batchFillCount,
+                        in: quotaStep...500,
+                        step: quotaStep,
+                        showsValue: true
+                    )
                 }
 
                 Button {

@@ -731,13 +731,11 @@ public struct VaultBrowserView: View {
                             submitNewTag()
                         }
 
-                    Picker("", selection: $newTagCategory) {
-                        ForEach(TagTaxonomy.categories) { cat in
-                            Text(cat.displayName).tag(cat.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 190)
+                    OmniDropdownMenu(
+                        selection: $newTagCategory,
+                        options: TagTaxonomy.categories.map { ($0.id, $0.displayName) }
+                    )
+                    .frame(width: 195)
 
                     Button {
                         submitNewTag()

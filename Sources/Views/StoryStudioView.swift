@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 public struct StoryStudioView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    public let w3Store: Workspace3Store?
 
     @State private var pendingApplyTemplate: StoryTemplateDocument? = nil
     @State private var collapsedChapterIds: Set<String> = []
@@ -30,9 +31,10 @@ public struct StoryStudioView: View {
     @State private var dragBeatOffsetY: CGFloat = 0
     @State private var measuredBeatRowHeight: CGFloat = 28
 
-    public init(vaultStore: VaultStore, navState: NavigationState) {
+    public init(vaultStore: VaultStore, navState: NavigationState, w3Store: Workspace3Store? = nil) {
         self.vaultStore = vaultStore
         self.navState = navState
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -40,11 +42,13 @@ public struct StoryStudioView: View {
             Group {
                 switch navState.activeSubTab.id {
                 case "story.overview":
-                    StoryOverviewView(vaultStore: vaultStore, navState: navState)
+                    StoryOverviewView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
                 case "story.templates":
                     templatesGalleryView
                 case "story.chapters":
                     chaptersWorkbenchView
+                case "story.board":
+                    StoryBoardView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
                 default:
                     WorkspaceCanvasView(navState: navState, vaultStore: vaultStore)
                 }
@@ -562,6 +566,10 @@ public struct StoryStudioView: View {
                             .foregroundColor(OmniTheme.statusSuccess)
                     }
 
+                    if navState.isStudioWorkspace, let w3Store {
+                        W3ChapterTreeGuardrailBadge(w3Store: w3Store, chapter: chapter, placedCount: placedTotal)
+                    }
+
                     Text("\(placedTotal)/\(chapter.targetPages)p")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(placedTotal > 0 ? OmniTheme.statusSuccess : OmniTheme.textMuted)
@@ -890,59 +898,70 @@ public struct StoryStudioView: View {
 
                 Rectangle().fill(OmniTheme.borderSubtle).frame(height: 1)
 
-                ZStack {
-                    if placements.isEmpty {
-                        VStack(spacing: 12) {
-                            Spacer()
-                            if vaultStore.isDroppingToBeat {
-                                ProgressView().tint(OmniTheme.highlight)
-                                Text("Checking Vault duplicates & placing images…")
-                                    .font(.system(size: 12.5))
-                                    .foregroundColor(OmniTheme.textSecondary)
-                            } else {
-                                OmniIcon(.inbox, size: 28, color: isDropTargeted ? OmniTheme.highlight : OmniTheme.textMuted)
-                                Text("Drop images here or click an asset in the Vault Drawer below")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundColor(OmniTheme.textSecondary)
-                                Text("Existing Vault files are recognized automatically (no duplicates). New files are safely stored in your Managed Vault.")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(OmniTheme.textMuted)
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: 440)
-                            }
-                            Spacer()
-                        }
-                        .padding(24)
-                    } else {
-                        let cardMin = vaultStore.storyBeatThumbnailSize
-                        let cardMax = cardMin + min(60, max(24, cardMin * 0.28))
-                        let gridSpacing: CGFloat = cardMin < 125 ? 8 : 12
+                if navState.isWorkspace3Enhanced, let w3Store {
+                    W3BeatHeaderModeStrip(w3Store: w3Store, beat: beat, placedCount: placements.count)
+                    Rectangle().fill(OmniTheme.borderSubtle).frame(height: 1)
+                } else if navState.isStudioWorkspace, let w3Store {
+                    W1BeatSoftWarningsStrip(w3Store: w3Store, beat: beat)
+                }
 
-                        ScrollView {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: cardMin, maximum: cardMax), spacing: gridSpacing)], spacing: gridSpacing) {
-                                ForEach(Array(placements.enumerated()), id: \.element.id) { idx, placement in
-                                    if let asset = vaultStore.asset(forId: placement.assetId) {
-                                        beatPlacementCard(
-                                            placement: placement,
-                                            asset: asset,
-                                            index: idx,
-                                            total: placements.count
-                                        )
+                if navState.isWorkspace3Enhanced, let w3Store, w3Store.isBeatCandidatesMode {
+                    W3BeatCandidatesWorkbenchView(vaultStore: vaultStore, w3Store: w3Store, beat: beat)
+                } else {
+                    ZStack {
+                        if placements.isEmpty {
+                            VStack(spacing: 12) {
+                                Spacer()
+                                if vaultStore.isDroppingToBeat {
+                                    ProgressView().tint(OmniTheme.highlight)
+                                    Text("Checking Vault duplicates & placing images…")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(OmniTheme.textSecondary)
+                                } else {
+                                    OmniIcon(.inbox, size: 28, color: isDropTargeted ? OmniTheme.highlight : OmniTheme.textMuted)
+                                    Text("Drop images here or click an asset in the Vault Drawer below")
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundColor(OmniTheme.textSecondary)
+                                    Text("Existing Vault files are recognized automatically (no duplicates). New files are safely stored in your Managed Vault.")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(OmniTheme.textMuted)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: 440)
+                                }
+                                Spacer()
+                            }
+                            .padding(24)
+                        } else {
+                            let cardMin = vaultStore.storyBeatThumbnailSize
+                            let cardMax = cardMin + min(60, max(24, cardMin * 0.28))
+                            let gridSpacing: CGFloat = cardMin < 125 ? 8 : 12
+
+                            ScrollView {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: cardMin, maximum: cardMax), spacing: gridSpacing)], spacing: gridSpacing) {
+                                    ForEach(Array(placements.enumerated()), id: \.element.id) { idx, placement in
+                                        if let asset = vaultStore.asset(forId: placement.assetId) {
+                                            beatPlacementCard(
+                                                placement: placement,
+                                                asset: asset,
+                                                index: idx,
+                                                total: placements.count
+                                            )
+                                        }
                                     }
                                 }
+                                .padding(14)
                             }
-                            .padding(14)
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(isDropTargeted ? OmniTheme.highlight : Color.clear, lineWidth: 2.0)
-                        .padding(6)
-                )
-                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                    handleBeatDrop(providers: providers, beat: beat)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(isDropTargeted ? OmniTheme.highlight : Color.clear, lineWidth: 2.0)
+                            .padding(6)
+                    )
+                    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                        handleBeatDrop(providers: providers, beat: beat)
+                    }
                 }
             }
         } else {

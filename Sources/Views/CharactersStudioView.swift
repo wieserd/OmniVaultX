@@ -3,6 +3,7 @@ import SwiftUI
 public struct CharactersStudioView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    public let w3Store: Workspace3Store?
 
     @State private var showCreateForm: Bool = false
     @State private var newName: String = ""
@@ -11,9 +12,10 @@ public struct CharactersStudioView: View {
     @State private var newNotes: String = ""
     @State private var selectedGalleryTag: String? = nil
 
-    public init(vaultStore: VaultStore, navState: NavigationState) {
+    public init(vaultStore: VaultStore, navState: NavigationState, w3Store: Workspace3Store? = nil) {
         self.vaultStore = vaultStore
         self.navState = navState
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -260,6 +262,12 @@ public struct CharactersStudioView: View {
                 .pointingHandCursor()
             }
             .padding(16)
+
+            if navState.isWorkspace3Enhanced, let w3Store {
+                W3CharacterConsistencyCard(vaultStore: vaultStore, w2Store: w3Store.w2Store, character: char)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
 
             if !uniqueTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

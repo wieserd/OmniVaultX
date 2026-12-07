@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct VaultBrowserView: View {
     @ObservedObject var vaultStore: VaultStore
@@ -10,6 +11,7 @@ public struct VaultBrowserView: View {
     @State private var newTagInput: String = ""
     @State private var newTagCategory: String = "custom"
     @State private var lastAnchorAssetId: String? = nil
+    @State private var isDropTargeted: Bool = false
 
     public init(vaultStore: VaultStore, navState: NavigationState) {
         self.vaultStore = vaultStore
@@ -65,6 +67,16 @@ public struct VaultBrowserView: View {
                 floatingBatchBar
                     .padding(.bottom, 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(isDropTargeted ? OmniTheme.highlight : Color.clear, lineWidth: 2.0)
+                .padding(4)
+        )
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            W2FileDropHelper.handleDrop(providers: providers) { urls in
+                vaultStore.ingestToTriage(urls: urls)
             }
         }
         .animation(.smooth(duration: 0.2), value: vaultStore.selectedAssetIds.count >= 2)
@@ -277,6 +289,26 @@ public struct VaultBrowserView: View {
                 .disabled(vaultStore.assets.isEmpty)
                 .pointingHandCursor()
                 .help("Scan positive AI prompts & filenames for tags and characters")
+
+                // Import Images / Folder Button (auto-routes OmniVaultX images straight to Vault)
+                Button {
+                    vaultStore.openFilePickerForTriage()
+                } label: {
+                    HStack(spacing: 5) {
+                        OmniIcon(.plus, size: 11, color: OmniTheme.highlight)
+                        Text("Import")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(OmniTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(OmniTheme.bgDeep.opacity(0.55)))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
+                }
+                .buttonStyle(.plain)
+                .disabled(vaultStore.batchProgress != nil)
+                .pointingHandCursor()
+                .help("Import images or folders (OmniVaultX-tagged images go straight to Vault; new images go to Triage)")
 
                 // Zoom slider
                 HStack(spacing: 5) {
@@ -602,24 +634,43 @@ public struct VaultBrowserView: View {
                 .foregroundColor(OmniTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-            Button {
-                withAnimation(.smooth(duration: 0.2)) {
-                    navState.selectMode(.triage)
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.smooth(duration: 0.2)) {
+                        navState.selectMode(.triage)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        OmniIcon(.inbox, size: 13, color: .white)
+                        Text("Go to Triage")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.redGradient))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(OmniTheme.highlight.opacity(0.7), lineWidth: 1.0))
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    OmniIcon(.inbox, size: 13, color: .white)
-                    Text("Go to Triage")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(.white)
+                .buttonStyle(.plain)
+                .pointingHandCursor()
+
+                Button {
+                    vaultStore.openFilePickerForTriage()
+                } label: {
+                    HStack(spacing: 6) {
+                        OmniIcon(.plus, size: 12, color: OmniTheme.highlight)
+                        Text("Import Images / Folder")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(OmniTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.bgDeep.opacity(0.65)))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(OmniTheme.borderSubtle, lineWidth: 1.0))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OmniTheme.redGradient))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OmniTheme.highlight.opacity(0.7), lineWidth: 1.0))
+                .buttonStyle(.plain)
+                .pointingHandCursor()
             }
-            .buttonStyle(.plain)
-            .pointingHandCursor()
             Spacer()
         }
         .padding(24)

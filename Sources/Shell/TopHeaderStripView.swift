@@ -3,6 +3,7 @@ import SwiftUI
 public struct TopHeaderStripView: View {
     @ObservedObject var navState: NavigationState
     @ObservedObject var vaultStore: VaultStore
+    public let w3Store: Workspace3Store?
     @Namespace private var tabNamespace
 
     @State private var hoveredTabId: String? = nil
@@ -11,9 +12,10 @@ public struct TopHeaderStripView: View {
     @State private var isRefreshBtnHovered: Bool = false
     @State private var isInspectorBtnHovered: Bool = false
 
-    public init(navState: NavigationState, vaultStore: VaultStore) {
+    public init(navState: NavigationState, vaultStore: VaultStore, w3Store: Workspace3Store? = nil) {
         self.navState = navState
         self.vaultStore = vaultStore
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -48,6 +50,17 @@ public struct TopHeaderStripView: View {
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundColor(OmniTheme.highlight)
                     .cyberGlow(color: OmniTheme.highlight, radius: 6, opacity: 0.55)
+
+                if navState.isWorkspace3Enhanced {
+                    Text("W3 LAB")
+                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(OmniTheme.burgundy.opacity(0.9)))
+                        .overlay(Capsule().stroke(OmniTheme.highlight.opacity(0.6), lineWidth: 0.7))
+                        .padding(.leading, 4)
+                }
             }
             .fixedSize()
 
@@ -161,54 +174,56 @@ public struct TopHeaderStripView: View {
         let inspectorActive = supportsInspector && navState.isInspectorVisible
 
         return HStack(spacing: 8) {
-            Button {
-                withAnimation(.smooth(duration: 0.18)) {
-                    navState.toggleQuickJump()
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(isSearchHovered ? OmniTheme.highlight : OmniTheme.textSecondary)
+            if navState.isStudioWorkspace {
+                Button {
+                    withAnimation(.smooth(duration: 0.18)) {
+                        navState.toggleQuickJump()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(isSearchHovered ? OmniTheme.highlight : OmniTheme.textSecondary)
 
-                    Text("Search")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(isSearchHovered ? OmniTheme.textPrimary : OmniTheme.textSecondary)
+                        Text("Search")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(isSearchHovered ? OmniTheme.textPrimary : OmniTheme.textSecondary)
 
-                    Text("⌘K")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(OmniTheme.textSecondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(OmniTheme.bgDeep.opacity(0.75))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .stroke(OmniTheme.borderSubtle, lineWidth: 0.8)
-                        )
+                        Text("⌘K")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(OmniTheme.textSecondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(OmniTheme.bgDeep.opacity(0.75))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .stroke(OmniTheme.borderSubtle, lineWidth: 0.8)
+                            )
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(isSearchHovered ? OmniTheme.burgundy.opacity(0.45) : OmniTheme.bgDeep.opacity(0.48))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(isSearchHovered ? OmniTheme.highlight.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 1.0)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isSearchHovered ? OmniTheme.burgundy.opacity(0.45) : OmniTheme.bgDeep.opacity(0.48))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(isSearchHovered ? OmniTheme.highlight.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 1.0)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                withAnimation(.smooth(duration: 0.14)) {
-                    isSearchHovered = hovering
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(.smooth(duration: 0.14)) {
+                        isSearchHovered = hovering
+                    }
                 }
+                .pointingHandCursor()
+                .help("Quick Jump (⌘K)")
             }
-            .pointingHandCursor()
-            .help("Quick Jump (⌘K)")
 
             Button {
                 vaultStore.syncExternalFileChanges(silentIfNone: false, force: true)

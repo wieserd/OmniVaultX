@@ -5,6 +5,7 @@ import SwiftUI
 public struct TitlebarStatusPillView: View {
     @ObservedObject var navState: NavigationState
     @ObservedObject var vaultStore: VaultStore
+    public let w3Store: Workspace3Store?
 
     @State private var hoveredSegment: Segment? = nil
 
@@ -16,9 +17,10 @@ public struct TitlebarStatusPillView: View {
 
     private static let speechBubbleBlue = Color(red: 0.30, green: 0.68, blue: 1.0)
 
-    public init(navState: NavigationState, vaultStore: VaultStore) {
+    public init(navState: NavigationState, vaultStore: VaultStore, w3Store: Workspace3Store? = nil) {
         self.navState = navState
         self.vaultStore = vaultStore
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -27,6 +29,11 @@ public struct TitlebarStatusPillView: View {
 
         HStack(spacing: 8) {
             dateSegment(report: report)
+
+            if navState.isStudioWorkspace, let w3Store {
+                segmentDivider
+                W3TitlebarTMinus14Segment(navState: navState, vaultStore: vaultStore, w3Store: w3Store)
+            }
 
             segmentDivider
 

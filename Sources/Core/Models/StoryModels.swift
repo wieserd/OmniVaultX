@@ -1130,6 +1130,7 @@ public struct StoryPlacement: Identifiable, Equatable, Sendable {
     public let assetId: String
     public var sortOrder: Int
     public var notes: String
+    public var isSpeechBubbleDone: Bool
     public var createdAt: Double
 
     public init(
@@ -1138,6 +1139,7 @@ public struct StoryPlacement: Identifiable, Equatable, Sendable {
         assetId: String,
         sortOrder: Int,
         notes: String = "",
+        isSpeechBubbleDone: Bool = false,
         createdAt: Double = Date().timeIntervalSince1970
     ) {
         self.id = id
@@ -1145,6 +1147,7 @@ public struct StoryPlacement: Identifiable, Equatable, Sendable {
         self.assetId = assetId
         self.sortOrder = sortOrder
         self.notes = notes
+        self.isSpeechBubbleDone = isSpeechBubbleDone
         self.createdAt = createdAt
     }
 }
@@ -1183,4 +1186,42 @@ public enum ConflictResolution: Sendable {
     case moveHere
     case reuseInBoth
     case cancel
+}
+
+public enum StoryBoardViewMode: String, CaseIterable, Identifiable, Sendable {
+    case board = "Board"
+    case outline = "Outline"
+
+    public var id: String { rawValue }
+}
+
+public struct StoryScratchpadIdea: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let projectId: String
+    public var title: String
+    public var notes: String
+    public var estimatedPages: Int
+    public var sortOrder: Int
+    public var createdAt: Double
+    public var updatedAt: Double
+
+    public init(
+        id: String = UUID().uuidString,
+        projectId: String,
+        title: String,
+        notes: String = "",
+        estimatedPages: Int = 2,
+        sortOrder: Int = 0,
+        createdAt: Double = Date().timeIntervalSince1970,
+        updatedAt: Double = Date().timeIntervalSince1970
+    ) {
+        self.id = id
+        self.projectId = projectId
+        self.title = title
+        self.notes = notes
+        self.estimatedPages = estimatedPages
+        self.sortOrder = sortOrder
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
 }

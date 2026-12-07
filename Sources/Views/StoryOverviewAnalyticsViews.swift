@@ -6,21 +6,27 @@ public struct StoryOverviewStatusSectionView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
     let analytics: StoryComprehensiveAnalytics
+    public let w3Store: Workspace3Store?
 
     public init(
         vaultStore: VaultStore,
         navState: NavigationState,
-        analytics: StoryComprehensiveAnalytics
+        analytics: StoryComprehensiveAnalytics,
+        w3Store: Workspace3Store? = nil
     ) {
         self.vaultStore = vaultStore
         self.navState = navState
         self.analytics = analytics
+        self.w3Store = w3Store
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 healthBanner
+                if navState.isStudioWorkspace, let w3Store {
+                    W3OverviewGuardrailsCard(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
+                }
                 if !vaultStore.storyQuotaReport.isEmpty {
                     storyQuotasSummaryCard
                 }

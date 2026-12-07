@@ -441,22 +441,30 @@ public struct VaultHealthReport: Sendable {
 
 public enum FinishFilterMode: String, CaseIterable, Identifiable, Sendable {
     case all
-    case unfinished
+    case incomplete
+    case complete
     case open
     case rework
     case upscaling
     case finished
+    case unfinished
+    case bubblesOpen
+    case bubblesDone
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
         case .all: return "All"
-        case .unfinished: return "Unfinished"
-        case .open: return "Open"
+        case .incomplete: return "Incomplete"
+        case .complete: return "Complete ✓"
+        case .open: return "Art Open"
         case .rework: return "Rework"
         case .upscaling: return "Upscaling"
-        case .finished: return "Finished ✓"
+        case .finished: return "Art Ready"
+        case .unfinished: return "Art Unfinished"
+        case .bubblesOpen: return "Bubbles Open"
+        case .bubblesDone: return "Bubbles Done"
         }
     }
 }
@@ -471,6 +479,10 @@ public struct StoryPageEntry: Identifiable, Sendable {
     public let placement: StoryPlacement
     public let asset: VaultAsset
     public let isFilePresent: Bool
+
+    public var isArtReady: Bool { asset.isFinished }
+    public var isSpeechBubbleDone: Bool { placement.isSpeechBubbleDone }
+    public var isFullyComplete: Bool { asset.isFinished && placement.isSpeechBubbleDone }
 
     public init(
         globalPageNumber: Int,

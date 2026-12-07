@@ -3,6 +3,7 @@ import SwiftUI
 public struct StoryOverviewView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    public let w3Store: Workspace3Store?
 
     private let headerHeight: CGFloat = 54
     private let rowHeight: CGFloat = 56
@@ -15,9 +16,10 @@ public struct StoryOverviewView: View {
     private var leftStickyWidth: CGFloat { charColWidth + barColWidth + covColWidth }
     private let chapterColWidth: CGFloat = 76
 
-    public init(vaultStore: VaultStore, navState: NavigationState) {
+    public init(vaultStore: VaultStore, navState: NavigationState, w3Store: Workspace3Store? = nil) {
         self.vaultStore = vaultStore
         self.navState = navState
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -45,7 +47,8 @@ public struct StoryOverviewView: View {
                     StoryOverviewStatusSectionView(
                         vaultStore: vaultStore,
                         navState: navState,
-                        analytics: analytics
+                        analytics: analytics,
+                        w3Store: w3Store
                     )
                 case .castMatrix:
                     if report.totalStoryPages == 0 {

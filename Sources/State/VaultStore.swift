@@ -85,6 +85,7 @@ public final class VaultStore: ObservableObject {
         static let copyImportedChapterPDFs = "omnivaultx.copyImportedChapterPDFs"
         static let publishPlannerSettings = "omnivaultx.publishPlannerSettings"
         static let includeSubfoldersOnImport = "omnivaultx.includeSubfoldersOnImport"
+        static let autoRouteOmniVaultImagesToVault = "omnivaultx.autoRouteOmniVaultImagesToVault"
     }
 
     @Published public var managedVaultPath: String {
@@ -137,6 +138,12 @@ public final class VaultStore: ObservableObject {
         didSet {
             guard !isBootstrapping else { return }
             UserDefaults.standard.set(includeSubfoldersOnImport, forKey: PrefKeys.includeSubfoldersOnImport)
+        }
+    }
+    @Published public var autoRouteOmniVaultImagesToVault: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            UserDefaults.standard.set(autoRouteOmniVaultImagesToVault, forKey: PrefKeys.autoRouteOmniVaultImagesToVault)
         }
     }
     @Published public var storyAuditThresholds: StoryAuditThresholds {
@@ -194,6 +201,9 @@ public final class VaultStore: ObservableObject {
     @Published public var storyChapters: [StoryChapter] = []
     @Published public var storyBeats: [StoryBeat] = []
     @Published public var storyPlacements: [StoryPlacement] = []
+    @Published public var storyScratchpadIdeas: [StoryScratchpadIdea] = []
+    @Published public var storyBoardMode: StoryBoardViewMode = .board
+    @Published public var isStoryScratchpadOpen: Bool = true
     @Published public var selectedChapterId: String? = nil
     @Published public var selectedBeatId: String? = nil
     @Published public var selectedPlacementId: String? = nil
@@ -393,6 +403,11 @@ public final class VaultStore: ObservableObject {
             self.includeSubfoldersOnImport = defaults.bool(forKey: PrefKeys.includeSubfoldersOnImport)
         } else {
             self.includeSubfoldersOnImport = true
+        }
+        if defaults.object(forKey: PrefKeys.autoRouteOmniVaultImagesToVault) != nil {
+            self.autoRouteOmniVaultImagesToVault = defaults.bool(forKey: PrefKeys.autoRouteOmniVaultImagesToVault)
+        } else {
+            self.autoRouteOmniVaultImagesToVault = true
         }
         if let threshData = defaults.data(forKey: PrefKeys.storyAuditThresholds),
            let decodedThresh = try? JSONDecoder().decode(StoryAuditThresholds.self, from: threshData) {
@@ -777,6 +792,7 @@ public final class VaultStore: ObservableObject {
         triageFilter = "all"
 
         storyConflictQueue.removeAll()
+        storyScratchpadIdeas.removeAll()
         storyOverviewSelection = nil
         storyDoctorCategoryFilter = nil
         storyQuotas.removeAll()
@@ -837,6 +853,7 @@ public final class VaultStore: ObservableObject {
             storyChapters = []
             storyBeats = []
             storyPlacements = []
+            storyScratchpadIdeas = []
             storyMotifs = []
             storyQuotas = []
             dismissedAuditKeys = []
@@ -853,6 +870,7 @@ public final class VaultStore: ObservableObject {
             storyChapters = try repository.fetchChapters(projectId: projectId)
             storyBeats = try repository.fetchBeats(projectId: projectId)
             storyPlacements = try repository.fetchPlacements(projectId: projectId)
+            storyScratchpadIdeas = (try? repository.fetchScratchpadIdeas(projectId: projectId)) ?? []
             storyMotifs = (try? repository.fetchStoryMotifs(projectId: projectId)) ?? []
             storyQuotas = (try? repository.fetchStoryQuotas(projectId: projectId)) ?? []
             dismissedAuditKeys = (try? repository.fetchDismissedAuditKeys(projectId: projectId)) ?? []
@@ -1027,6 +1045,11 @@ public final class VaultStore: ObservableObject {
         let existingQueueShas = Set(triageItems.map(\.originalSha256).filter { !$0.isEmpty })
         let existingQueuePixels = Set(triageItems.map(\.pixelHash).filter { BatchImportEngine.isValidPixelHash($0) })
         let includeSubfolders = includeSubfoldersOnImport
+        let autoRouteOmni = autoRouteOmniVaultImagesToVault
+        let moveSource = (importAction == .move)
+        let vaultRoot = projectVaultDirectory(for: selectedProject)
+        let projectId = selectedProject?.id
+        let repo = repository
         let presetCharId = triagePresetCharacterId
         let presetTags = triagePresetTags
         let vaultIndex = VaultAssetHashIndex(assets: assets)
@@ -1043,12 +1066,27 @@ public final class VaultStore: ObservableObject {
                 self.batchProgress?.phaseText = cancelling
                     ? "Cancelling safely (\(update.processed) / \(update.total))…"
                     : "Analyzing \(update.processed) / \(update.total) across \(foldersText)"
-                self.batchProgress?.statPills = [
+                var pills: [BatchProgressStat] = [
                     BatchProgressStat(id: "vault_dups", label: "Vault Dups", value: "\(update.vaultDuplicates)", tone: update.vaultDuplicates > 0 ? .warning : .neutral),
                     BatchProgressStat(id: "inbatch_skip", label: "In-Batch Skipped", value: "\(update.inBatchSkipped)", tone: update.inBatchSkipped > 0 ? .accent : .neutral),
                     BatchProgressStat(id: "auto_tagged", label: "Auto-Tagged", value: "\(update.autoTagged)", tone: update.autoTagged > 0 ? .success : .neutral)
                 ]
+                if autoRouteOmni && update.autoRoutableOmniVault > 0 {
+                    pills.append(
+                        BatchProgressStat(id: "auto_vault", label: "Auto-Vault", value: "\(update.autoRoutableOmniVault)", tone: .success)
+                    )
+                }
+                self.batchProgress?.statPills = pills
                 self.importStatusText = "Analyzing \(update.processed) / \(update.total)…"
+            }
+        }
+        let publishAutoVaultProgress: @Sendable (Int, Int, String) -> Void = { [weak self] processed, routeTotal, filename in
+            Task { @MainActor in
+                guard let self, self.activeBatchToken == batchToken else { return }
+                self.batchProgress?.processedCount = processed
+                self.batchProgress?.totalCount = max(1, routeTotal)
+                self.batchProgress?.currentFilename = filename
+                self.batchProgress?.phaseText = "Auto-Vault \(processed) / \(routeTotal)…"
             }
         }
 
@@ -1102,9 +1140,83 @@ public final class VaultStore: ObservableObject {
                 availableTags: tagList,
                 characters: charList,
                 tagCategoryMap: catMap,
+                autoRouteOmniVaultToVault: autoRouteOmni,
                 cancelFlag: cancelFlag
             ) { update in
                 publishImportProgress(update, foldersText)
+            }
+
+            let skippedCount = analysisResult.inBatchSkippedCount
+
+            if autoRouteOmni && analysisResult.items.contains(where: { $0.embeddedMeta != nil }) {
+                if activeBatchToken == batchToken {
+                    batchProgress?.phaseText = "Auto-importing OmniVaultX images directly to Vault…"
+                }
+
+                let autoResult = await Task.detached(priority: .userInitiated) {
+                    BatchImportEngine.commitAutoRoutedOmniVaultItems(
+                        items: analysisResult.items,
+                        repository: repo,
+                        projectId: projectId,
+                        vaultRoot: vaultRoot,
+                        existingCharacters: charList,
+                        moveSource: moveSource,
+                        cancelFlag: cancelFlag,
+                        onProgress: publishAutoVaultProgress
+                    )
+                }.value
+
+                let remaining = autoResult.remainingTriageItems
+                triageItems.append(contentsOf: remaining)
+                if focusedTriageId == nil {
+                    focusedTriageId = remaining.first?.id
+                }
+                if selectedTriageIds.isEmpty, let first = remaining.first {
+                    selectedTriageIds = [first.id]
+                }
+
+                if !autoResult.importedAssets.isEmpty || !autoResult.createdCharacters.isEmpty {
+                    reloadAll()
+                }
+
+                isImporting = false
+                importStatusText = ""
+                endBatchProgress(for: batchToken)
+
+                var parts: [String] = []
+                let importedCount = autoResult.importedAssets.count
+                if importedCount > 0 {
+                    var msg = "\(importedCount) OmniVaultX image\(importedCount == 1 ? "" : "s") auto-imported to Vault"
+                    if !autoResult.createdCharacters.isEmpty {
+                        msg += " (+\(autoResult.createdCharacters.count) char)"
+                    }
+                    parts.append(msg)
+                }
+                if !remaining.isEmpty {
+                    parts.append("\(remaining.count) new image\(remaining.count == 1 ? "" : "s") in Triage")
+                }
+                if autoResult.skippedOmniDuplicates > 0 {
+                    parts.append("\(autoResult.skippedOmniDuplicates) OmniVaultX dup\(autoResult.skippedOmniDuplicates == 1 ? "" : "s") skipped")
+                }
+                let remainingVaultDups = remaining.filter(\.isDuplicate).count
+                if remainingVaultDups > 0 {
+                    parts.append("\(remainingVaultDups) already in Vault")
+                }
+                if skippedCount > 0 {
+                    parts.append("\(skippedCount) exact dup\(skippedCount == 1 ? "" : "s") skipped")
+                }
+                let remainingAutoTagged = remaining.filter(\.hasAutoDetections).count
+                if remainingAutoTagged > 0 {
+                    parts.append("\(remainingAutoTagged) auto-tagged")
+                }
+                if autoResult.failedCount > 0 {
+                    parts.append("\(autoResult.failedCount) failed")
+                }
+                if parts.isEmpty {
+                    parts.append("No new images imported")
+                }
+                showToast(parts.joined(separator: " · "))
+                return
             }
 
             triageItems.append(contentsOf: analysisResult.items)
@@ -1121,7 +1233,6 @@ public final class VaultStore: ObservableObject {
 
             let loaded = analysisResult.items.count
             let dupCount = analysisResult.vaultDuplicateCount
-            let skippedCount = analysisResult.inBatchSkippedCount
             let autoCount = analysisResult.autoTaggedCount
 
             var parts: [String] = []
@@ -2879,13 +2990,215 @@ public final class VaultStore: ObservableObject {
         }
     }
 
-    public func updateBeat(_ beat: StoryBeat) {
+    public func updateBeat(_ beat: StoryBeat, silent: Bool = false) {
         do {
             try repository.updateBeat(beat)
             reloadStory()
-            showToast("Beat '\(beat.title)' saved.")
+            if !silent {
+                showToast("Beat '\(beat.title)' saved.")
+            }
         } catch {
             showToast("Save error: \(error.localizedDescription)")
+        }
+    }
+
+    public func createStoryBoardChapter(
+        title: String,
+        purpose: String = "",
+        targetPages: Int = 10,
+        colorHex: String = "#A52338",
+        includeStarterBeat: Bool = false
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let project = selectedProject else { return }
+        do {
+            let chapter = try repository.createChapter(
+                projectId: project.id,
+                title: trimmed,
+                colorHex: colorHex,
+                purpose: purpose,
+                targetPages: max(1, targetPages),
+                includeStarterBeat: includeStarterBeat
+            )
+            reloadStory()
+            selectedChapterId = chapter.id
+            selectedBeatId = beats(forChapterId: chapter.id).first?.id
+            selectedPlacementId = nil
+            showToast("Chapter '\(chapter.title)' created.")
+        } catch {
+            showToast("Chapter error: \(error.localizedDescription)")
+        }
+    }
+
+    public func updateChapter(_ chapter: StoryChapter, silent: Bool = false) {
+        do {
+            try repository.updateChapter(chapter)
+            reloadStory()
+            if !silent {
+                showToast("Chapter '\(chapter.title)' saved.")
+            }
+        } catch {
+            showToast("Chapter save error: \(error.localizedDescription)")
+        }
+    }
+
+    public func moveChapter(_ chapter: StoryChapter, delta: Int) {
+        guard let project = selectedProject else { return }
+        var ordered = storyChapters.map(\.id)
+        guard let idx = ordered.firstIndex(of: chapter.id) else { return }
+        let targetIdx = idx + delta
+        guard ordered.indices.contains(targetIdx), targetIdx != idx else { return }
+        let moved = ordered.remove(at: idx)
+        ordered.insert(moved, at: targetIdx)
+        do {
+            try repository.reorderChapters(projectId: project.id, orderedIds: ordered)
+            reloadStory()
+            selectedChapterId = chapter.id
+        } catch {
+            showToast("Chapter reorder error: \(error.localizedDescription)")
+        }
+    }
+
+    public func syncChapterTargetToBeatSum(_ chapter: StoryChapter) {
+        let beatSum = beats(forChapterId: chapter.id).reduce(0) { $0 + $1.targetPages }
+        let target = max(1, beatSum)
+        var updated = chapter
+        updated.targetPages = target
+        do {
+            try repository.updateChapter(updated)
+            reloadStory()
+            showToast("Updated '\(chapter.title)' target to \(target) pages.")
+        } catch {
+            showToast("Sync target error: \(error.localizedDescription)")
+        }
+    }
+
+    public func createStoryBoardBeat(
+        inChapterId chapterId: String,
+        title: String,
+        description: String = "",
+        targetPages: Int = 2
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let safePages = max(1, targetPages)
+        let existingBeats = beats(forChapterId: chapterId)
+        let currentBeatSum = existingBeats.reduce(0) { $0 + $1.targetPages }
+        let existingChapter = storyChapters.first(where: { $0.id == chapterId })
+        let shouldAutoGrowTarget = existingChapter.map {
+            existingBeats.isEmpty || $0.targetPages == currentBeatSum
+        } ?? false
+
+        do {
+            let beat = try repository.createBeat(
+                chapterId: chapterId,
+                title: trimmed,
+                description: description,
+                targetPages: safePages
+            )
+            if shouldAutoGrowTarget, var ch = existingChapter {
+                let newTarget = existingBeats.isEmpty ? max(ch.targetPages, safePages) : (currentBeatSum + safePages)
+                if ch.targetPages != newTarget {
+                    ch.targetPages = max(1, newTarget)
+                    try repository.updateChapter(ch)
+                }
+            }
+            reloadStory()
+            selectedChapterId = chapterId
+            selectedBeatId = beat.id
+            selectedPlacementId = nil
+            showToast("Beat '\(beat.title)' added.")
+        } catch {
+            showToast("Beat error: \(error.localizedDescription)")
+        }
+    }
+
+    public func moveBeat(_ beat: StoryBeat, delta: Int) {
+        let chapterBeats = beats(forChapterId: beat.chapterId)
+        guard let idx = chapterBeats.firstIndex(where: { $0.id == beat.id }) else { return }
+        let newIndex = idx + delta
+        guard chapterBeats.indices.contains(newIndex), newIndex != idx else { return }
+        moveBeatInMemory(chapterId: beat.chapterId, fromIndex: idx, toIndex: newIndex)
+        persistBeatOrder(forChapterId: beat.chapterId)
+        selectedChapterId = beat.chapterId
+        selectedBeatId = beat.id
+        selectedPlacementId = nil
+    }
+
+    public func moveBeat(_ beat: StoryBeat, toChapterId targetChapterId: String) {
+        guard beat.chapterId != targetChapterId else { return }
+        let targetTitle = storyChapters.first(where: { $0.id == targetChapterId })?.title ?? "target chapter"
+        do {
+            try repository.moveBeat(beatId: beat.id, toChapterId: targetChapterId)
+            reloadStory()
+            selectedChapterId = targetChapterId
+            selectedBeatId = beat.id
+            selectedPlacementId = nil
+            showToast("Moved '\(beat.title)' to '\(targetTitle)'.")
+        } catch {
+            showToast("Move beat error: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Story Scratchpad Ideas
+
+    public func createScratchpadIdea(
+        title: String,
+        notes: String = "",
+        estimatedPages: Int = 2
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let project = selectedProject else { return }
+        do {
+            _ = try repository.createScratchpadIdea(
+                projectId: project.id,
+                title: trimmed,
+                notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+                estimatedPages: max(1, estimatedPages)
+            )
+            reloadStory()
+            showToast("Added '\(trimmed)' to Loose Ideas.")
+        } catch {
+            showToast("Idea error: \(error.localizedDescription)")
+        }
+    }
+
+    public func updateScratchpadIdea(_ idea: StoryScratchpadIdea, silent: Bool = true) {
+        do {
+            try repository.updateScratchpadIdea(idea)
+            reloadStory()
+            if !silent {
+                showToast("Saved idea '\(idea.title)'.")
+            }
+        } catch {
+            showToast("Idea save error: \(error.localizedDescription)")
+        }
+    }
+
+    public func deleteScratchpadIdea(_ idea: StoryScratchpadIdea) {
+        do {
+            try repository.deleteScratchpadIdea(id: idea.id)
+            reloadStory()
+            showToast("Removed '\(idea.title)' from Loose Ideas.")
+        } catch {
+            showToast("Idea delete error: \(error.localizedDescription)")
+        }
+    }
+
+    public func promoteScratchpadIdea(_ idea: StoryScratchpadIdea, toChapterId targetChapterId: String) {
+        let targetTitle = storyChapters.first(where: { $0.id == targetChapterId })?.title ?? "chapter"
+        do {
+            let beat = try repository.promoteScratchpadIdeaToBeat(
+                ideaId: idea.id,
+                targetChapterId: targetChapterId
+            )
+            reloadStory()
+            selectedChapterId = targetChapterId
+            selectedBeatId = beat.id
+            selectedPlacementId = nil
+            showToast("Promoted '\(idea.title)' to '\(targetTitle)'.")
+        } catch {
+            showToast("Promote idea error: \(error.localizedDescription)")
         }
     }
 

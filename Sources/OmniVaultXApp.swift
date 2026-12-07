@@ -72,6 +72,9 @@ struct OmniVaultXApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var navState: NavigationState
     @StateObject private var vaultStore: VaultStore
+    @StateObject private var w2Store: Workspace2Store
+    @StateObject private var w3Store: Workspace3Store
+    @StateObject private var slStore: SceneLabStore
 
     init() {
         if CommandLine.arguments.contains("--verify") {
@@ -91,13 +94,21 @@ struct OmniVaultXApp: App {
                 RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
             }
         }
-        _navState = StateObject(wrappedValue: NavigationState())
-        _vaultStore = StateObject(wrappedValue: VaultStore())
+        let nav = NavigationState()
+        let store = VaultStore()
+        let w2 = Workspace2Store(vaultStore: store)
+        let w3 = Workspace3Store(vaultStore: store, w2Store: w2)
+        let sl = SceneLabStore(vaultStore: store)
+        _navState = StateObject(wrappedValue: nav)
+        _vaultStore = StateObject(wrappedValue: store)
+        _w2Store = StateObject(wrappedValue: w2)
+        _w3Store = StateObject(wrappedValue: w3)
+        _slStore = StateObject(wrappedValue: sl)
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(navState: navState, vaultStore: vaultStore)
+            ContentView(navState: navState, vaultStore: vaultStore, w2Store: w2Store, w3Store: w3Store, slStore: slStore)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1120, minHeight: 680)
                 .background(OmniTheme.bgDeep)
@@ -116,54 +127,132 @@ struct OmniVaultXApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings...") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.settings)
+                        if navState.isBlankWorkspace {
+                            navState.toggleBlankWorkspaceSettings()
+                        } else if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.settings)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.appSettings)
+                        } else {
+                            navState.selectMode(.settings)
+                        }
                     }
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
 
             CommandMenu("Navigate") {
-                Button("Triage") {
+                Button("Triage / Dashboard") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.triage)
+                        if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.dashboard)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.projects)
+                        } else {
+                            navState.selectMode(.triage)
+                        }
                     }
                 }
                 .keyboardShortcut("1", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
-                Button("Vault") {
+                Button("Vault / Characters") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.vault)
+                        if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.characters)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.roulette)
+                        } else {
+                            navState.selectMode(.vault)
+                        }
                     }
                 }
                 .keyboardShortcut("2", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
-                Button("Characters") {
+                Button("Characters / Planner") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.characters)
+                        if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.planner)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.brainstorm)
+                        } else {
+                            navState.selectMode(.characters)
+                        }
                     }
                 }
                 .keyboardShortcut("3", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
-                Button("Story") {
+                Button("Story / Candidates") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.story, hasStoryChapters: !vaultStore.storyChapters.isEmpty)
+                        if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.candidates)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.outline)
+                        } else {
+                            navState.selectMode(.story, hasStoryChapters: !vaultStore.storyChapters.isEmpty)
+                        }
                     }
                 }
                 .keyboardShortcut("4", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
-                Button("Finish") {
+                Button("Pages / QC & Export") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.finish)
+                        if navState.activeWorkspace == .workspace2 {
+                            navState.selectW2Tab(.qc)
+                        } else if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.pools)
+                        } else {
+                            navState.selectMode(.finish)
+                        }
                     }
                 }
                 .keyboardShortcut("5", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
-                Button("Publish") {
+                Button("Publish / World Motifs") {
                     withAnimation(.smooth(duration: 0.22)) {
-                        navState.selectMode(.publish)
+                        if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.characters)
+                        } else {
+                            navState.selectMode(.publish)
+                        }
                     }
                 }
                 .keyboardShortcut("6", modifiers: .command)
+                .disabled(!navState.isStudioWorkspace && !navState.isSceneLabWorkspace)
+
+                Button("Story Logic / World") {
+                    withAnimation(.smooth(duration: 0.22)) {
+                        if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.settings)
+                        }
+                    }
+                }
+                .keyboardShortcut("7", modifiers: .command)
+                .disabled(!navState.isSceneLabWorkspace)
+
+                Button("Motifs") {
+                    withAnimation(.smooth(duration: 0.22)) {
+                        if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.motifs)
+                        }
+                    }
+                }
+                .keyboardShortcut("8", modifiers: .command)
+                .disabled(!navState.isSceneLabWorkspace)
+
+                Button("Story Logic") {
+                    withAnimation(.smooth(duration: 0.22)) {
+                        if navState.activeWorkspace == .workspace4 {
+                            navState.selectSLTab(.logic)
+                        }
+                    }
+                }
+                .keyboardShortcut("9", modifiers: .command)
+                .disabled(!navState.isSceneLabWorkspace)
 
                 Divider()
 
@@ -173,6 +262,7 @@ struct OmniVaultXApp: App {
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
+                .disabled(!navState.isStudioWorkspace)
 
                 Button("Toggle Inspector") {
                     withAnimation(.smooth(duration: 0.25)) {
@@ -180,6 +270,7 @@ struct OmniVaultXApp: App {
                     }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
+                .disabled(navState.isBlankWorkspace)
 
                 Button("Mascot Standby") {
                     withAnimation(.smooth(duration: 0.25)) {
@@ -187,6 +278,7 @@ struct OmniVaultXApp: App {
                     }
                 }
                 .keyboardShortcut("0", modifiers: .command)
+                .disabled(!navState.isStudioWorkspace)
 
                 Divider()
 

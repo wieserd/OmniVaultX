@@ -77,6 +77,8 @@ public struct PreFlightChapterSummary: Identifiable, Sendable {
     public let reworkCount: Int
     public let upscalingCount: Int
     public let openCount: Int
+    public let speechBubblesDoneCount: Int
+    public let fullyCompleteCount: Int
     public let missingFileCount: Int
     public let lowResCount: Int
 
@@ -136,6 +138,8 @@ public struct PreFlightReport: Sendable {
     public let reworkCount: Int
     public let upscalingCount: Int
     public let openCount: Int
+    public let speechBubblesDoneCount: Int
+    public let fullyCompleteCount: Int
     public let missingFileCount: Int
     public let lowResCount: Int
     public let minWidth: Int
@@ -279,6 +283,8 @@ public struct PublishExportEngine: Sendable {
         var totalRework = 0
         var totalUpscaling = 0
         var totalOpen = 0
+        var totalBubblesDone = 0
+        var totalFullyComplete = 0
         var totalMissing = 0
         var totalLowRes = 0
         var minPixels: Int64? = nil
@@ -297,6 +303,8 @@ public struct PublishExportEngine: Sendable {
             var rew = 0
             var ups = 0
             var opn = 0
+            var bubblesDone = 0
+            var fullyComplete = 0
             var miss = 0
             var low = 0
 
@@ -311,6 +319,12 @@ public struct PublishExportEngine: Sendable {
                     ups += 1
                 case nil:
                     opn += 1
+                }
+                if entry.placement.isSpeechBubbleDone {
+                    bubblesDone += 1
+                    if entry.asset.isFinished {
+                        fullyComplete += 1
+                    }
                 }
 
                 let w = entry.asset.width
@@ -371,6 +385,8 @@ public struct PublishExportEngine: Sendable {
                 reworkCount: rew,
                 upscalingCount: ups,
                 openCount: opn,
+                speechBubblesDoneCount: bubblesDone,
+                fullyCompleteCount: fullyComplete,
                 missingFileCount: miss,
                 lowResCount: low,
                 affinityFilePath: affinityPath,
@@ -390,6 +406,8 @@ public struct PublishExportEngine: Sendable {
             totalRework += rew
             totalUpscaling += ups
             totalOpen += opn
+            totalBubblesDone += bubblesDone
+            totalFullyComplete += fullyComplete
             totalMissing += miss
             totalLowRes += low
 
@@ -419,6 +437,8 @@ public struct PublishExportEngine: Sendable {
             reworkCount: totalRework,
             upscalingCount: totalUpscaling,
             openCount: totalOpen,
+            speechBubblesDoneCount: totalBubblesDone,
+            fullyCompleteCount: totalFullyComplete,
             missingFileCount: totalMissing,
             lowResCount: totalLowRes,
             minWidth: minW,

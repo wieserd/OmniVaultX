@@ -68,7 +68,7 @@ public struct SettingsView: View {
     // MARK: - Cross-Tab Settings Search Bar
 
     private var settingsSearchBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             OmniIcon(.settings, size: 13.5, color: OmniTheme.highlight)
 
             Text("SETTINGS")
@@ -76,11 +76,38 @@ public struct SettingsView: View {
                 .tracking(1.4)
                 .foregroundColor(OmniTheme.textPrimary)
 
-            Spacer()
+            Rectangle()
+                .fill(OmniTheme.borderSubtle)
+                .frame(width: 1, height: 18)
+
+            HStack(spacing: 8) {
+                Text("CHANGE WORKSPACE")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .tracking(1.0)
+                    .foregroundColor(OmniTheme.textMuted)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                OmniSegmentedPicker(
+                    selection: Binding(
+                        get: { navState.activeWorkspace },
+                        set: { next in
+                            withAnimation(.smooth(duration: 0.22)) {
+                                navState.setWorkspace(next)
+                            }
+                        }
+                    ),
+                    options: AppWorkspace.allCases.map { ($0, $0.displayName) },
+                    fontSize: 10.5,
+                    compact: true
+                )
+                .frame(width: 392)
+            }
+
+            Spacer(minLength: 8)
 
             HStack(spacing: 6) {
                 OmniIcon(.search, size: 11.5, color: OmniTheme.textMuted)
-                TextField("Search settings across all 7 tabs (e.g. planner, bubbles, affinity, icc, quota, cache, vacuum)…", text: $searchQuery)
+                TextField("Search settings across all 7 tabs (e.g. workspace, planner, bubbles, affinity, icc)…", text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .foregroundColor(OmniTheme.textPrimary)
@@ -98,7 +125,7 @@ public struct SettingsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 320)
             .background(RoundedRectangle(cornerRadius: 8).fill(OmniTheme.bgDeep.opacity(0.68)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(OmniTheme.borderSubtle, lineWidth: 0.9))
         }
@@ -305,6 +332,21 @@ public struct SettingsView: View {
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(OmniTheme.textPrimary)
                                 Text("When enabled, choosing or dropping a folder recursively imports PNG/JPG/WebP images from all nested subfolders (skipping hidden files).")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(OmniTheme.textSecondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .tint(OmniTheme.highlight)
+
+                        Divider().overlay(OmniTheme.borderSubtle)
+
+                        Toggle(isOn: $vaultStore.autoRouteOmniVaultImagesToVault) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Auto-Route OmniVaultX Images to Vault")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(OmniTheme.textPrimary)
+                                Text("Images containing embedded OmniVaultX metadata (PNG iTXt / JPEG IPTC) are imported straight into the Vault with their tags, character, and original filename preserved; new images remain in Triage.")
                                     .font(.system(size: 11))
                                     .foregroundColor(OmniTheme.textSecondary)
                             }

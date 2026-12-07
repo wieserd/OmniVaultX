@@ -18,6 +18,7 @@ public enum LayoutHint: String, Hashable {
     case storyOverview
     case storyTemplates
     case storyChapters
+    case storyBoard
     case storyScript
     case storyPrompts
     case finishWorkbench
@@ -74,7 +75,7 @@ public enum StudioMode: String, CaseIterable, Identifiable {
         case .vault: return "Vault"
         case .characters: return "Characters"
         case .story: return "Story"
-        case .finish: return "Finish"
+        case .finish: return "Pages"
         case .publish: return "Publish"
         case .settings: return "Settings"
         }
@@ -122,7 +123,7 @@ public enum StudioMode: String, CaseIterable, Identifiable {
         case .vault: return "ASSET INSPECTOR"
         case .characters: return "CHARACTER INSPECTOR"
         case .story: return "STORY INSPECTOR"
-        case .finish: return "FINISH INSPECTOR"
+        case .finish: return "PAGE INSPECTOR"
         case .publish: return "PUBLISH INSPECTOR"
         case .settings: return "SETTINGS"
         }
@@ -209,6 +210,13 @@ public enum StudioMode: String, CaseIterable, Identifiable {
                     layoutHint: .storyChapters
                 ),
                 StudioSubTab(
+                    id: "story.board",
+                    title: "Story Board",
+                    subtitle: "Plan chapters, beats, story notes, dialogue ideas, and loose scratchpad scenes without images.",
+                    icon: .scriptStudio,
+                    layoutHint: .storyBoard
+                ),
+                StudioSubTab(
                     id: "story.templates",
                     title: "Templates",
                     subtitle: "Pick a built-in or custom JSON Story Template to instantiate your chapter outline.",
@@ -220,15 +228,15 @@ public enum StudioMode: String, CaseIterable, Identifiable {
             return [
                 StudioSubTab(
                     id: "finish.workbench",
-                    title: "Workbench",
-                    subtitle: "Overview of all Story pages — rework in Affinity and mark pages Finished ✓.",
+                    title: "Status Ledger",
+                    subtitle: "Ordered page ledger — track Art Status, Speech Bubbles, counts, and page sequence across all chapters.",
                     icon: .checklist,
                     layoutHint: .finishWorkbench
                 ),
                 StudioSubTab(
                     id: "finish.affinity",
                     title: "Affinity Sync",
-                    subtitle: "1-click numbered chapter folder sync for Affinity using fast APFS hardlinks.",
+                    subtitle: "Optional numbered chapter folder sync using APFS hardlinks.",
                     icon: .folder,
                     layoutHint: .finishAffinity
                 )
@@ -320,6 +328,24 @@ public enum StudioMode: String, CaseIterable, Identifiable {
     }
 }
 
+public enum AppWorkspace: String, CaseIterable, Identifiable, Sendable {
+    case workspace1 = "workspace1"
+    case workspace2 = "workspace2"
+    case workspace3 = "workspace3"
+    case workspace4 = "workspace4"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .workspace1: return "Workspace 1"
+        case .workspace2: return "Workspace 2"
+        case .workspace3: return "Workspace 3"
+        case .workspace4: return "Workspace 4"
+        }
+    }
+}
+
 public struct QuickJumpItem: Identifiable {
     public let id: String
     public let title: String
@@ -332,6 +358,18 @@ public struct QuickJumpItem: Identifiable {
 
 @MainActor
 public final class NavigationState: ObservableObject {
+    private static let activeWorkspacePrefKey = "omnivaultx.activeWorkspace"
+
+    @Published public var activeWorkspace: AppWorkspace {
+        didSet {
+            UserDefaults.standard.set(activeWorkspace.rawValue, forKey: Self.activeWorkspacePrefKey)
+        }
+    }
+    @Published public var isWorkspaceSettingsOpen: Bool = false
+    @Published public var w2ActiveTab: W2Tab = .dashboard
+    @Published public var isW2InspectorVisible: Bool = true
+    @Published public var slActiveTab: SLTab = .brainstorm
+    @Published public var isSLInspectorVisible: Bool = true
     @Published public var activeMode: StudioMode = .triage
     @Published public var selectedSubTabs: [StudioMode: StudioSubTab]
     @Published public var isInspectorVisible: Bool = true
@@ -339,7 +377,30 @@ public final class NavigationState: ObservableObject {
     @Published public var isQuickJumpOpen: Bool = false
     @Published public var isProjectSwitcherOpen: Bool = false
 
+    private var lastPrimaryMode: StudioMode = .vault
+    private var lastW2PrimaryTab: W2Tab = .dashboard
+    private var lastSLPrimaryTab: SLTab = .brainstorm
+
+    public var isStudioWorkspace: Bool {
+        activeWorkspace == .workspace1 || activeWorkspace == .workspace3
+    }
+
+    public var isWorkspace3Enhanced: Bool {
+        activeWorkspace == .workspace3
+    }
+
+    public var isSceneLabWorkspace: Bool {
+        activeWorkspace == .workspace4
+    }
+
+    public var isBlankWorkspace: Bool {
+        false
+    }
+
     public init() {
+        let savedRaw = UserDefaults.standard.string(forKey: Self.activeWorkspacePrefKey) ?? ""
+        self.activeWorkspace = AppWorkspace(rawValue: savedRaw) ?? .workspace1
+
         var initialTabs: [StudioMode: StudioSubTab] = [:]
         for mode in StudioMode.allCases {
             if mode == .story,
@@ -363,10 +424,71 @@ public final class NavigationState: ObservableObject {
     }
 
     public var shouldShowInspector: Bool {
-        !isStandbyActive && activeMode.supportsInspector && isInspectorVisible
+        isStudioWorkspace && !isStandbyActive && activeMode.supportsInspector && isInspectorVisible
+    }
+
+    public func setWorkspace(_ workspace: AppWorkspace) {
+        activeWorkspace = workspace
+        isStandbyActive = false
+        isProjectSwitcherOpen = false
+        isQuickJumpOpen = false
+        isWorkspaceSettingsOpen = false
+        if (workspace == .workspace1 || workspace == .workspace3) && activeMode == .settings {
+            activeMode = lastPrimaryMode
+        } else if workspace == .workspace2 && w2ActiveTab == .settings {
+            w2ActiveTab = lastW2PrimaryTab
+        } else if workspace == .workspace4 && slActiveTab == .appSettings {
+            slActiveTab = lastSLPrimaryTab
+        }
+    }
+
+    public func selectW2Tab(_ tab: W2Tab) {
+        if tab != .settings {
+            lastW2PrimaryTab = tab
+        } else {
+            activeMode = .settings
+        }
+        w2ActiveTab = tab
+        isProjectSwitcherOpen = false
+        isQuickJumpOpen = false
+    }
+
+    public func toggleW2Inspector() {
+        guard w2ActiveTab.supportsInspector else { return }
+        isW2InspectorVisible.toggle()
+        isProjectSwitcherOpen = false
+    }
+
+    public func selectSLTab(_ tab: SLTab) {
+        if tab != .appSettings {
+            lastSLPrimaryTab = tab
+        } else {
+            activeMode = .settings
+        }
+        slActiveTab = tab
+        isProjectSwitcherOpen = false
+        isQuickJumpOpen = false
+    }
+
+    public func toggleSLInspector() {
+        guard slActiveTab.supportsInspector else { return }
+        isSLInspectorVisible.toggle()
+        isProjectSwitcherOpen = false
+    }
+
+    public func toggleBlankWorkspaceSettings() {
+        isWorkspaceSettingsOpen.toggle()
+        isProjectSwitcherOpen = false
+        isQuickJumpOpen = false
+        if isWorkspaceSettingsOpen {
+            activeMode = .settings
+        }
     }
 
     public func selectMode(_ mode: StudioMode, hasStoryChapters: Bool? = nil) {
+        if mode != .settings {
+            lastPrimaryMode = mode
+        }
         activeMode = mode
         if mode == .story, let hasChapters = hasStoryChapters {
             let targetTabId = hasChapters ? "story.chapters" : "story.templates"
@@ -393,9 +515,19 @@ public final class NavigationState: ObservableObject {
     }
 
     public func openSubTab(_ tabId: String, in mode: StudioMode) {
+        if mode != .settings {
+            lastPrimaryMode = mode
+        }
         activeMode = mode
         if let match = mode.subTabs.first(where: { $0.id == tabId }) {
             selectedSubTabs[mode] = match
+        }
+        if isBlankWorkspace && mode == .settings {
+            isWorkspaceSettingsOpen = true
+        } else if activeWorkspace == .workspace2 && mode == .settings {
+            w2ActiveTab = .settings
+        } else if activeWorkspace == .workspace4 && mode == .settings {
+            slActiveTab = .appSettings
         }
         isStandbyActive = false
         isProjectSwitcherOpen = false
@@ -403,6 +535,14 @@ public final class NavigationState: ObservableObject {
     }
 
     public func toggleInspector() {
+        if activeWorkspace == .workspace2 {
+            toggleW2Inspector()
+            return
+        }
+        if activeWorkspace == .workspace4 {
+            toggleSLInspector()
+            return
+        }
         if isStandbyActive {
             isStandbyActive = false
         }
@@ -432,6 +572,12 @@ public final class NavigationState: ObservableObject {
             isQuickJumpOpen = false
         } else if isProjectSwitcherOpen {
             isProjectSwitcherOpen = false
+        } else if isBlankWorkspace && isWorkspaceSettingsOpen {
+            isWorkspaceSettingsOpen = false
+        } else if activeWorkspace == .workspace2 && w2ActiveTab == .settings {
+            w2ActiveTab = lastW2PrimaryTab
+        } else if activeWorkspace == .workspace4 && slActiveTab == .appSettings {
+            slActiveTab = lastSLPrimaryTab
         } else if isStandbyActive {
             isStandbyActive = false
         }

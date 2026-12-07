@@ -72,6 +72,15 @@ public struct SettingsSearchEntry: Identifiable, Sendable {
 
     public static let allEntries: [SettingsSearchEntry] = [
         SettingsSearchEntry(
+            id: "change-workspace",
+            title: "Change Workspace (Workspace 1 / Workspace 2 / Workspace 3 / Workspace 4)",
+            tabId: "settings.vault",
+            tabTitle: "Vault & Triage",
+            icon: .storyboard,
+            summary: "Switch between Workspace 1 (Classic Studio), Workspace 2 (Blueprint Phase 1), Workspace 3 (Enhanced Studio Lab), and Workspace 4 (SceneLab Text Brainstorming).",
+            keywords: ["workspace", "change workspace", "workspace 1", "workspace 2", "workspace 3", "workspace 4", "switch", "scenelab", "brainstorm"]
+        ),
+        SettingsSearchEntry(
             id: "vault-location",
             title: "Managed Vault Location & Active Project Folder",
             tabId: "settings.vault",
@@ -82,12 +91,12 @@ public struct SettingsSearchEntry: Identifiable, Sendable {
         ),
         SettingsSearchEntry(
             id: "triage-behavior",
-            title: "Triage Behavior (Keep / Reject & Subfolders)",
+            title: "Triage Behavior (Keep / Reject, Subfolders & Auto-Route)",
             tabId: "settings.vault",
             tabTitle: "Vault & Triage",
             icon: .inbox,
-            summary: "Configure Copy vs. Move on Keep, Remove vs. Trash on Reject, and recursive subfolder scanning on folder import.",
-            keywords: ["triage", "keep", "reject", "copy", "move", "trash", "cleanup", "subfolder", "recursive", "folder", "batch", "import"]
+            summary: "Configure Copy vs. Move on Keep, Remove vs. Trash on Reject, recursive subfolder scanning, and auto-routing OmniVaultX-tagged images directly to Vault.",
+            keywords: ["triage", "keep", "reject", "copy", "move", "trash", "cleanup", "subfolder", "recursive", "folder", "batch", "import", "auto-route", "omnivaultx metadata", "vault import", "already sorted"]
         ),
         SettingsSearchEntry(
             id: "data-integrity",

@@ -3,12 +3,14 @@ import SwiftUI
 public struct PublishOverviewView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    public let w3Store: Workspace3Store?
 
     @State private var targetPagesDraft: String = ""
 
-    public init(vaultStore: VaultStore, navState: NavigationState) {
+    public init(vaultStore: VaultStore, navState: NavigationState, w3Store: Workspace3Store? = nil) {
         self.vaultStore = vaultStore
         self.navState = navState
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -27,6 +29,7 @@ public struct PublishOverviewView: View {
                 PublishScheduleMiniTabView(
                     vaultStore: vaultStore,
                     navState: navState,
+                    w3Store: w3Store,
                     plan: plan,
                     report: report,
                     targetPagesDraft: $targetPagesDraft,
@@ -163,6 +166,7 @@ public struct PublishOverviewView: View {
 private struct PublishScheduleMiniTabView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    let w3Store: Workspace3Store?
     let plan: ProjectPublishPlan
     let report: PublishPlannerReport
     @Binding var targetPagesDraft: String
@@ -172,12 +176,29 @@ private struct PublishScheduleMiniTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 scheduleControlsBar
+                if navState.isStudioWorkspace, let w3Store {
+                    W3PublishTMinus14Card(
+                        vaultStore: vaultStore,
+                        w3Store: w3Store,
+                        w2Store: w3Store.w2Store,
+                        plan: plan,
+                        showPromptDefaults: navState.isWorkspace3Enhanced
+                    )
+                }
                 dateChainHeroCard
                 overallGreenProgressCard
                 graphicalScheduleCard
                 paceAdviceCard
             }
             .padding(18)
+        }
+    }
+
+    private func updatePublishDate(_ nextDate: Date?, reason: String = "") {
+        let previous = plan.plannedPublishDate
+        vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = nextDate }
+        if navState.isStudioWorkspace {
+            w3Store?.recordPublishDeadlineChange(previous: previous, newDate: nextDate, reason: reason)
         }
     }
 
@@ -195,13 +216,13 @@ private struct PublishScheduleMiniTabView: View {
                             selection: Binding(
                                 get: { currentDate },
                                 set: { newDate in
-                                    vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = newDate }
+                                    updatePublishDate(newDate)
                                 }
                             )
                         )
 
                         Button("Clear") {
-                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = nil }
+                            updatePublishDate(nil)
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: .semibold))
@@ -213,7 +234,7 @@ private struct PublishScheduleMiniTabView: View {
                     } else {
                         Button("Set Publishing Date (+60d)") {
                             let target = Calendar.current.date(byAdding: .day, value: 60, to: Date()) ?? Date()
-                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
+                            updatePublishDate(target)
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .bold))
@@ -227,7 +248,7 @@ private struct PublishScheduleMiniTabView: View {
                     ForEach([30, 60, 90], id: \.self) { days in
                         Button("+\(days)d") {
                             let target = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
-                            vaultStore.updateProjectPublishPlan { $0.plannedPublishDate = target }
+                            updatePublishDate(target)
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -803,7 +824,7 @@ private struct PublishTodayQuotasMiniTabView: View {
                 .background(RoundedRectangle(cornerRadius: 7).fill(OmniTheme.burgundy.opacity(0.4)))
                 .pointingHandCursor()
 
-                Button("Open Finish Workbench →") {
+                Button("Open Pages Ledger →") {
                     vaultStore.finishFilterMode = .unfinished
                     vaultStore.finishFilterChapterId = nil
                     navState.openSubTab("finish.workbench", in: .finish)
@@ -1120,7 +1141,7 @@ private struct PublishDetailsMiniTabView: View {
             .pointingHandCursor()
 
         case .unfinishedArt:
-            Button("Finish →") {
+            Button("Pages →") {
                 vaultStore.finishFilterMode = .unfinished
                 vaultStore.finishFilterChapterId = nil
                 navState.openSubTab("finish.workbench", in: .finish)
@@ -1131,8 +1152,10 @@ private struct PublishDetailsMiniTabView: View {
             .pointingHandCursor()
 
         case .speechBubbles:
-            Button("Pre-Flight →") {
-                navState.openSubTab("publish.preflight", in: .publish)
+            Button("Pages →") {
+                vaultStore.finishFilterMode = .bubblesOpen
+                vaultStore.finishFilterChapterId = nil
+                navState.openSubTab("finish.workbench", in: .finish)
             }
             .buttonStyle(.plain)
             .font(.system(size: 10, weight: .bold))
@@ -1233,17 +1256,35 @@ private struct PublishDetailsMiniTabView: View {
 
                 Spacer()
 
+                let speechBubbleBlue = Color(red: 0.30, green: 0.68, blue: 1.0)
+                let allChapterBubblesDone = milestone.placedPages > 0 && milestone.letteredPages >= milestone.placedPages
+
                 if milestone.letteringSource == .chapterPDF {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 10))
-                        Text("PDF AUTO ✓ (\(milestone.letteredPages)/\(milestone.effectivePages)p)")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 10))
+                            Text("PDF AUTO ✓ (\(milestone.letteredPages)/\(milestone.effectivePages)p)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundColor(OmniTheme.statusSuccess)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(OmniTheme.statusSuccess.opacity(0.15)))
+
+                        Button("Pages →") {
+                            vaultStore.finishFilterChapterId = ch.id
+                            vaultStore.finishFilterMode = .all
+                            navState.openSubTab("finish.workbench", in: .finish)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(OmniTheme.highlight)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.burgundy.opacity(0.35)))
+                        .pointingHandCursor()
                     }
-                    .foregroundColor(OmniTheme.statusSuccess)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(OmniTheme.statusSuccess.opacity(0.15)))
                 } else {
                     HStack(spacing: 6) {
                         if milestone.hasOutdatedPDF {
@@ -1252,66 +1293,53 @@ private struct PublishDetailsMiniTabView: View {
                                 .foregroundColor(OmniTheme.statusWarning)
                         }
 
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.bubble.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(speechBubbleBlue)
+                            Text("Bubbles \(milestone.letteredPages)/\(milestone.effectivePages)p")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(allChapterBubblesDone ? speechBubbleBlue : OmniTheme.textPrimary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(allChapterBubblesDone ? speechBubbleBlue.opacity(0.16) : OmniTheme.bgDeep.opacity(0.75)))
+                        .overlay(Capsule().stroke(allChapterBubblesDone ? speechBubbleBlue.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 0.7))
+
                         Button {
-                            vaultStore.setChapterLetteringProgress(
-                                chapterId: ch.id,
-                                isComplete: !ch.isLetteringComplete,
-                                letteredPagesOverride: ch.letteredPagesOverride
-                            )
+                            vaultStore.setChapterSpeechBubbles(ch, done: !allChapterBubblesDone)
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: ch.isLetteringComplete ? "checkmark.circle.fill" : "text.bubble")
-                                    .font(.system(size: 10))
-                                Text(ch.isLetteringComplete ? "Lettered ✓" : "Mark Lettered")
-                                    .font(.system(size: 10, weight: .bold))
-                            }
-                            .foregroundColor(ch.isLetteringComplete ? OmniTheme.statusSuccess : OmniTheme.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.16) : OmniTheme.bgDeep.opacity(0.75)))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(ch.isLetteringComplete ? OmniTheme.statusSuccess.opacity(0.45) : OmniTheme.borderSubtle, lineWidth: 0.7))
+                            Text(allChapterBubblesDone ? "Clear Bubbles" : "All Bubbles ✓")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(allChapterBubblesDone ? OmniTheme.textSecondary : .white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(allChapterBubblesDone ? OmniTheme.bgCard.opacity(0.65) : speechBubbleBlue.opacity(0.82))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(allChapterBubblesDone ? OmniTheme.borderSubtle : speechBubbleBlue.opacity(0.5), lineWidth: 0.7)
+                                )
                         }
                         .buttonStyle(.plain)
+                        .disabled(milestone.placedPages == 0)
+                        .opacity(milestone.placedPages == 0 ? 0.45 : 1.0)
                         .pointingHandCursor()
 
-                        if !ch.isLetteringComplete {
-                            HStack(spacing: 4) {
-                                Button("-") {
-                                    let next = max(0, milestone.letteredPages - 1)
-                                    vaultStore.setChapterLetteringProgress(
-                                        chapterId: ch.id,
-                                        isComplete: false,
-                                        letteredPagesOverride: next == 0 ? nil : next
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textPrimary)
-                                .frame(width: 20, height: 20)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
-                                .pointingHandCursor()
-
-                                Text("\(milestone.letteredPages)/\(milestone.effectivePages)p")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(OmniTheme.textPrimary)
-                                    .frame(minWidth: 46, alignment: .center)
-
-                                Button("+") {
-                                    let next = min(milestone.effectivePages, milestone.letteredPages + 1)
-                                    vaultStore.setChapterLetteringProgress(
-                                        chapterId: ch.id,
-                                        isComplete: next >= milestone.effectivePages,
-                                        letteredPagesOverride: next
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(OmniTheme.textPrimary)
-                                .frame(width: 20, height: 20)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(OmniTheme.bgDeep.opacity(0.7)))
-                                .pointingHandCursor()
-                            }
+                        Button("Pages →") {
+                            vaultStore.finishFilterChapterId = ch.id
+                            vaultStore.finishFilterMode = .all
+                            navState.openSubTab("finish.workbench", in: .finish)
                         }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(OmniTheme.highlight)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(OmniTheme.burgundy.opacity(0.35)))
+                        .pointingHandCursor()
                     }
                 }
 

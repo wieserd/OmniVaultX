@@ -4,14 +4,26 @@ import AppKit
 public struct ContentView: View {
     @ObservedObject var navState: NavigationState
     @ObservedObject var vaultStore: VaultStore
+    @ObservedObject var w2Store: Workspace2Store
+    @ObservedObject var w3Store: Workspace3Store
+    @ObservedObject var slStore: SceneLabStore
 
     @State private var mascotImage: NSImage? = nil
     @State private var brandIcon: NSImage? = nil
     @State private var didSetInitialMode: Bool = false
 
-    public init(navState: NavigationState, vaultStore: VaultStore) {
+    public init(
+        navState: NavigationState,
+        vaultStore: VaultStore,
+        w2Store: Workspace2Store,
+        w3Store: Workspace3Store,
+        slStore: SceneLabStore
+    ) {
         self.navState = navState
         self.vaultStore = vaultStore
+        self.w2Store = w2Store
+        self.w3Store = w3Store
+        self.slStore = slStore
     }
 
     public var body: some View {
@@ -20,42 +32,74 @@ public struct ContentView: View {
                 backdropLayer(size: geo.size)
 
                 HStack(spacing: 12) {
-                    LeftIconRailView(navState: navState, vaultStore: vaultStore, brandIcon: brandIcon)
-
-                    if navState.isStandbyActive {
-                        StandbyOverlayView(vaultStore: vaultStore)
-                            .transition(.opacity)
-                    } else {
-                        VStack(spacing: 12) {
-                            TopHeaderStripView(navState: navState, vaultStore: vaultStore)
-                            mainCanvasView
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if navState.activeWorkspace == .workspace2 {
+                        Workspace2ShellView(
+                            navState: navState,
+                            vaultStore: vaultStore,
+                            w2Store: w2Store,
+                            brandIcon: brandIcon
+                        )
                         .transition(.opacity)
+                    } else if navState.activeWorkspace == .workspace4 {
+                        SceneLabShellView(
+                            navState: navState,
+                            vaultStore: vaultStore,
+                            slStore: slStore,
+                            brandIcon: brandIcon
+                        )
+                        .transition(.opacity)
+                    } else {
+                        LeftIconRailView(navState: navState, vaultStore: vaultStore, brandIcon: brandIcon)
 
-                        if navState.shouldShowInspector {
-                            RightInspectorView(navState: navState, vaultStore: vaultStore)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        if navState.isBlankWorkspace {
+                            if navState.isWorkspaceSettingsOpen {
+                                VStack(spacing: 12) {
+                                    TopHeaderStripView(navState: navState, vaultStore: vaultStore, w3Store: w3Store)
+                                    SettingsView(vaultStore: vaultStore, navState: navState)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .transition(.opacity)
+                            } else {
+                                Color.clear
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .obsidianGlassPanel(cornerRadius: 18, fillOpacity: 0.48)
+                                    .transition(.opacity)
+                            }
+                        } else if navState.isStandbyActive {
+                            StandbyOverlayView(vaultStore: vaultStore)
+                                .transition(.opacity)
+                        } else {
+                            VStack(spacing: 12) {
+                                TopHeaderStripView(navState: navState, vaultStore: vaultStore, w3Store: w3Store)
+                                mainCanvasView
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.opacity)
+
+                            if navState.shouldShowInspector {
+                                RightInspectorView(navState: navState, vaultStore: vaultStore, w3Store: w3Store)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            }
                         }
                     }
                 }
                 .padding(EdgeInsets(top: 38, leading: 14, bottom: 14, trailing: 14))
                 .overlay(alignment: .top) {
-                    if !navState.isStandbyActive && vaultStore.selectedProject != nil {
-                        TitlebarStatusPillView(navState: navState, vaultStore: vaultStore)
+                    if navState.isStudioWorkspace && !navState.isStandbyActive && vaultStore.selectedProject != nil {
+                        TitlebarStatusPillView(navState: navState, vaultStore: vaultStore, w3Store: w3Store)
                             .padding(.top, 6)
                             .padding(.horizontal, 92)
                             .transition(.opacity)
                     }
                 }
 
-                if navState.isProjectSwitcherOpen && !navState.isStandbyActive {
+                if navState.isProjectSwitcherOpen && (navState.isStudioWorkspace || navState.activeWorkspace == .workspace2 || navState.isWorkspaceSettingsOpen) && !navState.isStandbyActive {
                     ProjectSwitcherDropdownView(navState: navState, vaultStore: vaultStore)
                         .transition(.opacity)
                         .zIndex(50)
                 }
 
-                if navState.isQuickJumpOpen {
+                if navState.isStudioWorkspace && navState.isQuickJumpOpen {
                     QuickJumpOverlayView(navState: navState, vaultStore: vaultStore)
                         .transition(.opacity)
                         .zIndex(100)
@@ -131,6 +175,10 @@ public struct ContentView: View {
         .ignoresSafeArea()
         .animation(.smooth(duration: 0.25), value: navState.shouldShowInspector)
         .animation(.smooth(duration: 0.25), value: navState.isStandbyActive)
+        .animation(.smooth(duration: 0.22), value: navState.activeWorkspace)
+        .animation(.smooth(duration: 0.2), value: navState.isWorkspaceSettingsOpen)
+        .animation(.smooth(duration: 0.2), value: navState.w2ActiveTab)
+        .animation(.smooth(duration: 0.2), value: navState.isW2InspectorVisible)
         .animation(.smooth(duration: 0.2), value: navState.activeMode)
         .animation(.smooth(duration: 0.2), value: navState.activeSubTab.id)
         .animation(.smooth(duration: 0.16), value: navState.isProjectSwitcherOpen)
@@ -175,7 +223,8 @@ public struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniVaultXSpacePressed)) { _ in
-            guard !navState.isQuickJumpOpen,
+            guard navState.isStudioWorkspace,
+                  !navState.isQuickJumpOpen,
                   vaultStore.batchProgress?.isOverlayVisible != true,
                   !vaultStore.isVaultHealthModalOpen,
                   vaultStore.autoTagProposals == nil,
@@ -193,7 +242,8 @@ public struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniVaultXTriageHotkey)) { notification in
-            guard navState.activeMode == .triage,
+            guard navState.isStudioWorkspace,
+                  navState.activeMode == .triage,
                   vaultStore.batchProgress?.isOverlayVisible != true,
                   !navState.isQuickJumpOpen,
                   !vaultStore.isVaultHealthModalOpen,
@@ -258,15 +308,15 @@ public struct ContentView: View {
         case .vault:
             VaultBrowserView(vaultStore: vaultStore, navState: navState)
         case .characters:
-            CharactersStudioView(vaultStore: vaultStore, navState: navState)
+            CharactersStudioView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
         case .settings:
             SettingsView(vaultStore: vaultStore, navState: navState)
         case .story:
-            StoryStudioView(vaultStore: vaultStore, navState: navState)
+            StoryStudioView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
         case .finish:
             FinishStudioView(vaultStore: vaultStore, navState: navState)
         case .publish:
-            PublishAffinityView(vaultStore: vaultStore, navState: navState)
+            PublishAffinityView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
         }
     }
 

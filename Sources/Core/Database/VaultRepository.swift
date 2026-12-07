@@ -3,7 +3,7 @@ import SQLite3
 
 public final class VaultRepository: @unchecked Sendable {
     public let databasePath: String
-    private let db: SQLiteDatabase
+    let db: SQLiteDatabase
 
     public static func defaultStorageDirectory() -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -207,8 +207,22 @@ public final class VaultRepository: @unchecked Sendable {
                 asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
                 sort_order INTEGER NOT NULL,
                 notes TEXT NOT NULL DEFAULT '',
+                is_speech_bubble_done INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS story_scratchpad_ideas (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                estimated_pages INTEGER NOT NULL DEFAULT 2,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_story_scratchpad_project_order
+                ON story_scratchpad_ideas(project_id, sort_order);
 
             CREATE TABLE IF NOT EXISTS project_story_motifs (
                 id TEXT PRIMARY KEY,
@@ -342,6 +356,9 @@ public final class VaultRepository: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS idx_prod_activity_project_day ON production_activity_log(project_id, day_key);
         """)
         try migrateSchemaIfNeeded()
+        try setupWorkspace2Schema()
+        try setupWorkspace3Schema()
+        try setupSceneLabSchema()
     }
 
     private func migrateSchemaIfNeeded() throws {
@@ -367,6 +384,13 @@ public final class VaultRepository: @unchecked Sendable {
         }
         if !Set(characterCols).contains("project_id") {
             try db.execute(sql: "ALTER TABLE characters ADD COLUMN project_id TEXT;")
+        }
+
+        let placementCols = try db.query(sql: "PRAGMA table_info(story_placements);") { stmt in
+            SQLiteDatabase.columnString(stmt, index: 1).lowercased()
+        }
+        if !Set(placementCols).contains("is_speech_bubble_done") {
+            try db.execute(sql: "ALTER TABLE story_placements ADD COLUMN is_speech_bubble_done INTEGER NOT NULL DEFAULT 0;")
         }
 
         try db.execute(sql: """
@@ -1302,7 +1326,7 @@ public final class VaultRepository: @unchecked Sendable {
     public func fetchPlacements(projectId: String) throws -> [StoryPlacement] {
         try db.query(
             sql: """
-            SELECT sp.id, sp.beat_id, sp.asset_id, sp.sort_order, sp.notes, sp.created_at
+            SELECT sp.id, sp.beat_id, sp.asset_id, sp.sort_order, sp.notes, sp.is_speech_bubble_done, sp.created_at
             FROM story_placements sp
             JOIN story_beats sb ON sp.beat_id = sb.id
             JOIN story_chapters sc ON sb.chapter_id = sc.id
@@ -1317,7 +1341,8 @@ public final class VaultRepository: @unchecked Sendable {
                 assetId: SQLiteDatabase.columnString(stmt, index: 2),
                 sortOrder: SQLiteDatabase.columnInt(stmt, index: 3),
                 notes: SQLiteDatabase.columnString(stmt, index: 4),
-                createdAt: SQLiteDatabase.columnDouble(stmt, index: 5)
+                isSpeechBubbleDone: SQLiteDatabase.columnBool(stmt, index: 5),
+                createdAt: SQLiteDatabase.columnDouble(stmt, index: 6)
             )
         }
     }
@@ -1499,7 +1524,8 @@ public final class VaultRepository: @unchecked Sendable {
         title: String,
         colorHex: String = "#A52338",
         purpose: String = "",
-        targetPages: Int = 10
+        targetPages: Int = 10,
+        includeStarterBeat: Bool = true
     ) throws -> StoryChapter {
         let maxRows = try db.query(
             sql: "SELECT COALESCE(MAX(sort_order), -1) FROM story_chapters WHERE project_id = ?;",
@@ -1523,17 +1549,48 @@ public final class VaultRepository: @unchecked Sendable {
                 """,
                 bindings: [chapter.id, chapter.projectId, chapter.title, chapter.sortOrder, chapter.colorHex, chapter.purpose, chapter.targetPages, chapter.createdAt]
             )
-            // Automatically add 1 starter Beat so the new chapter is immediately placeable
-            try db.executeUpdate(
-                sql: """
-                INSERT INTO story_beats (
-                    id, chapter_id, title, description, sort_order, target_pages, is_required, created_at
-                ) VALUES (?, ?, ?, '', 0, ?, 1, ?);
-                """,
-                bindings: [UUID().uuidString, chapter.id, "Beat 1", max(1, targetPages), chapter.createdAt]
-            )
+            if includeStarterBeat {
+                // Automatically add 1 starter Beat so the new chapter is immediately placeable
+                try db.executeUpdate(
+                    sql: """
+                    INSERT INTO story_beats (
+                        id, chapter_id, title, description, sort_order, target_pages, is_required, created_at
+                    ) VALUES (?, ?, ?, '', 0, ?, 1, ?);
+                    """,
+                    bindings: [UUID().uuidString, chapter.id, "Beat 1", max(1, targetPages), chapter.createdAt]
+                )
+            }
         }
         return chapter
+    }
+
+    public func updateChapter(_ chapter: StoryChapter) throws {
+        try db.executeUpdate(
+            sql: """
+            UPDATE story_chapters
+            SET title = ?, color_hex = ?, purpose = ?, target_pages = ?, dialogue_ideas = ?
+            WHERE id = ?;
+            """,
+            bindings: [
+                chapter.title,
+                chapter.colorHex,
+                chapter.purpose,
+                max(1, chapter.targetPages),
+                chapter.dialogueIdeas,
+                chapter.id
+            ]
+        )
+    }
+
+    public func reorderChapters(projectId: String, orderedIds: [String]) throws {
+        try db.transaction {
+            for (idx, chapterId) in orderedIds.enumerated() {
+                try db.executeUpdate(
+                    sql: "UPDATE story_chapters SET sort_order = ? WHERE id = ? AND project_id = ?;",
+                    bindings: [idx, chapterId, projectId]
+                )
+            }
+        }
     }
 
     public func deleteChapter(id: String) throws {
@@ -2167,17 +2224,229 @@ public final class VaultRepository: @unchecked Sendable {
         }
     }
 
+    public func moveBeat(beatId: String, toChapterId targetChapterId: String) throws {
+        try db.transaction {
+            let sourceRows = try db.query(
+                sql: "SELECT chapter_id FROM story_beats WHERE id = ?;",
+                bindings: [beatId]
+            ) { SQLiteDatabase.columnString($0, index: 0) }
+            guard let sourceChapterId = sourceRows.first else {
+                throw SQLiteDatabase.DatabaseError.executionFailed("Beat '\(beatId)' not found.")
+            }
+            if sourceChapterId == targetChapterId { return }
+
+            let maxRows = try db.query(
+                sql: "SELECT COALESCE(MAX(sort_order), -1) FROM story_beats WHERE chapter_id = ?;",
+                bindings: [targetChapterId]
+            ) { SQLiteDatabase.columnInt($0, index: 0) }
+            let nextOrder = (maxRows.first ?? -1) + 1
+
+            try db.executeUpdate(
+                sql: "UPDATE story_beats SET chapter_id = ?, sort_order = ? WHERE id = ?;",
+                bindings: [targetChapterId, nextOrder, beatId]
+            )
+
+            let remainingIds = try db.query(
+                sql: "SELECT id FROM story_beats WHERE chapter_id = ? ORDER BY sort_order ASC, created_at ASC;",
+                bindings: [sourceChapterId]
+            ) { SQLiteDatabase.columnString($0, index: 0) }
+            for (idx, id) in remainingIds.enumerated() {
+                try db.executeUpdate(
+                    sql: "UPDATE story_beats SET sort_order = ? WHERE id = ?;",
+                    bindings: [idx, id]
+                )
+            }
+        }
+    }
+
+    // MARK: - Story Scratchpad Ideas
+
+    public func fetchScratchpadIdeas(projectId: String) throws -> [StoryScratchpadIdea] {
+        try db.query(
+            sql: """
+            SELECT id, project_id, title, notes, estimated_pages, sort_order, created_at, updated_at
+            FROM story_scratchpad_ideas
+            WHERE project_id = ?
+            ORDER BY sort_order ASC, created_at ASC;
+            """,
+            bindings: [projectId]
+        ) { stmt in
+            StoryScratchpadIdea(
+                id: SQLiteDatabase.columnString(stmt, index: 0),
+                projectId: SQLiteDatabase.columnString(stmt, index: 1),
+                title: SQLiteDatabase.columnString(stmt, index: 2),
+                notes: SQLiteDatabase.columnString(stmt, index: 3),
+                estimatedPages: SQLiteDatabase.columnInt(stmt, index: 4),
+                sortOrder: SQLiteDatabase.columnInt(stmt, index: 5),
+                createdAt: SQLiteDatabase.columnDouble(stmt, index: 6),
+                updatedAt: SQLiteDatabase.columnDouble(stmt, index: 7)
+            )
+        }
+    }
+
     @discardableResult
-    public func addPlacement(beatId: String, assetId: String, notes: String = "") throws -> StoryPlacement {
+    public func createScratchpadIdea(
+        projectId: String,
+        title: String,
+        notes: String = "",
+        estimatedPages: Int = 2
+    ) throws -> StoryScratchpadIdea {
+        let maxRows = try db.query(
+            sql: "SELECT COALESCE(MAX(sort_order), -1) FROM story_scratchpad_ideas WHERE project_id = ?;",
+            bindings: [projectId]
+        ) { SQLiteDatabase.columnInt($0, index: 0) }
+        let order = (maxRows.first ?? -1) + 1
+        let now = Date().timeIntervalSince1970
+        let idea = StoryScratchpadIdea(
+            projectId: projectId,
+            title: title,
+            notes: notes,
+            estimatedPages: max(1, estimatedPages),
+            sortOrder: order,
+            createdAt: now,
+            updatedAt: now
+        )
+        try db.executeUpdate(
+            sql: """
+            INSERT INTO story_scratchpad_ideas (
+                id, project_id, title, notes, estimated_pages, sort_order, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            bindings: [
+                idea.id,
+                idea.projectId,
+                idea.title,
+                idea.notes,
+                idea.estimatedPages,
+                idea.sortOrder,
+                idea.createdAt,
+                idea.updatedAt
+            ]
+        )
+        return idea
+    }
+
+    public func updateScratchpadIdea(_ idea: StoryScratchpadIdea) throws {
+        let now = Date().timeIntervalSince1970
+        try db.executeUpdate(
+            sql: """
+            UPDATE story_scratchpad_ideas
+            SET title = ?, notes = ?, estimated_pages = ?, sort_order = ?, updated_at = ?
+            WHERE id = ?;
+            """,
+            bindings: [
+                idea.title,
+                idea.notes,
+                max(1, idea.estimatedPages),
+                idea.sortOrder,
+                now,
+                idea.id
+            ]
+        )
+    }
+
+    public func deleteScratchpadIdea(id: String) throws {
+        try db.executeUpdate(
+            sql: "DELETE FROM story_scratchpad_ideas WHERE id = ?;",
+            bindings: [id]
+        )
+    }
+
+    @discardableResult
+    public func promoteScratchpadIdeaToBeat(ideaId: String, targetChapterId: String) throws -> StoryBeat {
+        try db.transaction {
+            let ideas = try db.query(
+                sql: """
+                SELECT id, project_id, title, notes, estimated_pages, sort_order, created_at, updated_at
+                FROM story_scratchpad_ideas
+                WHERE id = ?;
+                """,
+                bindings: [ideaId]
+            ) { stmt in
+                StoryScratchpadIdea(
+                    id: SQLiteDatabase.columnString(stmt, index: 0),
+                    projectId: SQLiteDatabase.columnString(stmt, index: 1),
+                    title: SQLiteDatabase.columnString(stmt, index: 2),
+                    notes: SQLiteDatabase.columnString(stmt, index: 3),
+                    estimatedPages: SQLiteDatabase.columnInt(stmt, index: 4),
+                    sortOrder: SQLiteDatabase.columnInt(stmt, index: 5),
+                    createdAt: SQLiteDatabase.columnDouble(stmt, index: 6),
+                    updatedAt: SQLiteDatabase.columnDouble(stmt, index: 7)
+                )
+            }
+            guard let idea = ideas.first else {
+                throw SQLiteDatabase.DatabaseError.executionFailed("Scratchpad idea '\(ideaId)' not found.")
+            }
+
+            let maxRows = try db.query(
+                sql: "SELECT COALESCE(MAX(sort_order), -1) FROM story_beats WHERE chapter_id = ?;",
+                bindings: [targetChapterId]
+            ) { SQLiteDatabase.columnInt($0, index: 0) }
+            let nextOrder = (maxRows.first ?? -1) + 1
+
+            let beat = StoryBeat(
+                chapterId: targetChapterId,
+                title: idea.title,
+                description: idea.notes,
+                sortOrder: nextOrder,
+                targetPages: max(1, idea.estimatedPages),
+                isRequired: true
+            )
+            try db.executeUpdate(
+                sql: """
+                INSERT INTO story_beats (
+                    id, chapter_id, title, description, sort_order, target_pages, is_required, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                bindings: [
+                    beat.id,
+                    beat.chapterId,
+                    beat.title,
+                    beat.description,
+                    beat.sortOrder,
+                    beat.targetPages,
+                    1,
+                    beat.createdAt
+                ]
+            )
+            try db.executeUpdate(
+                sql: "DELETE FROM story_scratchpad_ideas WHERE id = ?;",
+                bindings: [idea.id]
+            )
+            return beat
+        }
+    }
+
+    @discardableResult
+    public func addPlacement(
+        beatId: String,
+        assetId: String,
+        notes: String = "",
+        isSpeechBubbleDone: Bool = false
+    ) throws -> StoryPlacement {
         let maxRows = try db.query(
             sql: "SELECT COALESCE(MAX(sort_order), -1) FROM story_placements WHERE beat_id = ?;",
             bindings: [beatId]
         ) { SQLiteDatabase.columnInt($0, index: 0) }
         let order = (maxRows.first ?? -1) + 1
-        let placement = StoryPlacement(beatId: beatId, assetId: assetId, sortOrder: order, notes: notes)
+        let placement = StoryPlacement(
+            beatId: beatId,
+            assetId: assetId,
+            sortOrder: order,
+            notes: notes,
+            isSpeechBubbleDone: isSpeechBubbleDone
+        )
         try db.executeUpdate(
-            sql: "INSERT INTO story_placements (id, beat_id, asset_id, sort_order, notes, created_at) VALUES (?, ?, ?, ?, ?, ?);",
-            bindings: [placement.id, placement.beatId, placement.assetId, placement.sortOrder, placement.notes, placement.createdAt]
+            sql: "INSERT INTO story_placements (id, beat_id, asset_id, sort_order, notes, is_speech_bubble_done, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);",
+            bindings: [
+                placement.id,
+                placement.beatId,
+                placement.assetId,
+                placement.sortOrder,
+                placement.notes,
+                placement.isSpeechBubbleDone ? 1 : 0,
+                placement.createdAt
+            ]
         )
         return placement
     }
@@ -2193,8 +2462,38 @@ public final class VaultRepository: @unchecked Sendable {
         )
     }
 
+    public func setPlacementSpeechBubbleDone(placementId: String, done: Bool) throws {
+        try db.executeUpdate(
+            sql: "UPDATE story_placements SET is_speech_bubble_done = ? WHERE id = ?;",
+            bindings: [done ? 1 : 0, placementId]
+        )
+    }
+
+    public func setChapterPlacementsSpeechBubbleDone(chapterId: String, done: Bool) throws {
+        try db.executeUpdate(
+            sql: """
+            UPDATE story_placements
+            SET is_speech_bubble_done = ?
+            WHERE beat_id IN (SELECT id FROM story_beats WHERE chapter_id = ?);
+            """,
+            bindings: [done ? 1 : 0, chapterId]
+        )
+    }
+
     public func movePlacementsForAsset(assetId: String, projectId: String, toBeatId: String) throws {
         try db.transaction {
+            let bubbleRows = try db.query(
+                sql: """
+                SELECT COALESCE(MAX(sp.is_speech_bubble_done), 0)
+                FROM story_placements sp
+                JOIN story_beats sb ON sp.beat_id = sb.id
+                JOIN story_chapters sc ON sb.chapter_id = sc.id
+                WHERE sp.asset_id = ? AND sc.project_id = ?;
+                """,
+                bindings: [assetId, projectId]
+            ) { SQLiteDatabase.columnBool($0, index: 0) }
+            let preservedBubbleDone = bubbleRows.first ?? false
+
             try db.executeUpdate(
                 sql: """
                 DELETE FROM story_placements
@@ -2212,8 +2511,8 @@ public final class VaultRepository: @unchecked Sendable {
             ) { SQLiteDatabase.columnInt($0, index: 0) }
             let nextOrder = (maxRows.first ?? -1) + 1
             try db.executeUpdate(
-                sql: "INSERT INTO story_placements (id, beat_id, asset_id, sort_order, notes, created_at) VALUES (?, ?, ?, ?, '', ?);",
-                bindings: [UUID().uuidString, toBeatId, assetId, nextOrder, Date().timeIntervalSince1970]
+                sql: "INSERT INTO story_placements (id, beat_id, asset_id, sort_order, notes, is_speech_bubble_done, created_at) VALUES (?, ?, ?, ?, '', ?, ?);",
+                bindings: [UUID().uuidString, toBeatId, assetId, nextOrder, preservedBubbleDone ? 1 : 0, Date().timeIntervalSince1970]
             )
         }
     }

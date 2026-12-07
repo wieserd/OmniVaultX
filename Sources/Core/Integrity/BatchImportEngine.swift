@@ -158,6 +158,7 @@ public struct BatchImportProgressUpdate: Sendable {
     public let vaultDuplicates: Int
     public let inBatchSkipped: Int
     public let autoTagged: Int
+    public let autoRoutableOmniVault: Int
 
     public init(
         processed: Int,
@@ -165,7 +166,8 @@ public struct BatchImportProgressUpdate: Sendable {
         currentFilename: String,
         vaultDuplicates: Int,
         inBatchSkipped: Int,
-        autoTagged: Int
+        autoTagged: Int,
+        autoRoutableOmniVault: Int = 0
     ) {
         self.processed = processed
         self.total = total
@@ -173,6 +175,7 @@ public struct BatchImportProgressUpdate: Sendable {
         self.vaultDuplicates = vaultDuplicates
         self.inBatchSkipped = inBatchSkipped
         self.autoTagged = autoTagged
+        self.autoRoutableOmniVault = autoRoutableOmniVault
     }
 }
 
@@ -183,6 +186,7 @@ public struct BatchTriageAnalysisResult: Sendable {
     public let vaultDuplicateCount: Int
     public let inBatchSkippedCount: Int
     public let autoTaggedCount: Int
+    public let autoRoutableOmniVaultCount: Int
     public let wasCancelled: Bool
 
     public init(
@@ -192,6 +196,7 @@ public struct BatchTriageAnalysisResult: Sendable {
         vaultDuplicateCount: Int,
         inBatchSkippedCount: Int,
         autoTaggedCount: Int,
+        autoRoutableOmniVaultCount: Int = 0,
         wasCancelled: Bool
     ) {
         self.items = items
@@ -200,6 +205,32 @@ public struct BatchTriageAnalysisResult: Sendable {
         self.vaultDuplicateCount = vaultDuplicateCount
         self.inBatchSkippedCount = inBatchSkippedCount
         self.autoTaggedCount = autoTaggedCount
+        self.autoRoutableOmniVaultCount = autoRoutableOmniVaultCount
+        self.wasCancelled = wasCancelled
+    }
+}
+
+public struct AutoVaultImportResult: Sendable {
+    public let importedAssets: [VaultAsset]
+    public let skippedOmniDuplicates: Int
+    public let createdCharacters: [VaultCharacter]
+    public let failedCount: Int
+    public let remainingTriageItems: [TriageItem]
+    public let wasCancelled: Bool
+
+    public init(
+        importedAssets: [VaultAsset],
+        skippedOmniDuplicates: Int,
+        createdCharacters: [VaultCharacter],
+        failedCount: Int,
+        remainingTriageItems: [TriageItem],
+        wasCancelled: Bool
+    ) {
+        self.importedAssets = importedAssets
+        self.skippedOmniDuplicates = skippedOmniDuplicates
+        self.createdCharacters = createdCharacters
+        self.failedCount = failedCount
+        self.remainingTriageItems = remainingTriageItems
         self.wasCancelled = wasCancelled
     }
 }
@@ -336,6 +367,7 @@ public struct BatchImportEngine: Sendable {
         private var vaultDups: Int = 0
         private var approxInBatchSkipped: Int = 0
         private var autoTagged: Int = 0
+        private var autoRoutableOmniVault: Int = 0
         private var seenShas: Set<String>
         private var seenPixels: Set<String>
         private var indexedItems: [(index: Int, item: TriageItem)] = []
@@ -364,6 +396,9 @@ public struct BatchImportEngine: Sendable {
             } else {
                 if item.isDuplicate { vaultDups += 1 }
                 if item.hasAutoDetections { autoTagged += 1 }
+                if !item.isDuplicate && item.embeddedMeta != nil {
+                    autoRoutableOmniVault += 1
+                }
             }
 
             let now = Date().timeIntervalSinceReferenceDate
@@ -376,7 +411,8 @@ public struct BatchImportEngine: Sendable {
                     currentFilename: item.filename,
                     vaultDuplicates: vaultDups,
                     inBatchSkipped: approxInBatchSkipped,
-                    autoTagged: autoTagged
+                    autoTagged: autoTagged,
+                    autoRoutableOmniVault: autoRoutableOmniVault
                 )
             }
             return nil
@@ -400,6 +436,7 @@ public struct BatchImportEngine: Sendable {
         availableTags: [VaultTag],
         characters: [VaultCharacter],
         tagCategoryMap: [String: String],
+        autoRouteOmniVaultToVault: Bool = false,
         cancelFlag: AtomicCancelFlag = AtomicCancelFlag(),
         maxConcurrency: Int = min(max(2, ProcessInfo.processInfo.activeProcessorCount), 8),
         onProgress: (@Sendable (BatchImportProgressUpdate) -> Void)? = nil
@@ -412,6 +449,7 @@ public struct BatchImportEngine: Sendable {
                 vaultDuplicateCount: 0,
                 inBatchSkippedCount: 0,
                 autoTaggedCount: 0,
+                autoRoutableOmniVaultCount: 0,
                 wasCancelled: cancelFlag.isCancelled
             )
         }
@@ -440,7 +478,8 @@ public struct BatchImportEngine: Sendable {
                         presetTags: presetTags,
                         availableTags: availableTags,
                         characters: characters,
-                        tagCategoryMap: tagCategoryMap
+                        tagCategoryMap: tagCategoryMap,
+                        autoRouteOmniVaultToVault: autoRouteOmniVaultToVault
                     )
                     if let update = accumulator.record(index: currentIdx, item: item) {
                         onProgress?(update)
@@ -461,7 +500,8 @@ public struct BatchImportEngine: Sendable {
                             presetTags: presetTags,
                             availableTags: availableTags,
                             characters: characters,
-                            tagCategoryMap: tagCategoryMap
+                            tagCategoryMap: tagCategoryMap,
+                            autoRouteOmniVaultToVault: autoRouteOmniVaultToVault
                         )
                         if let update = accumulator.record(index: currentIdx, item: item) {
                             onProgress?(update)
@@ -481,6 +521,7 @@ public struct BatchImportEngine: Sendable {
         var inBatchSkipped = 0
         var vaultDuplicates = 0
         var autoTagged = 0
+        var autoRoutable = 0
 
         for item in snapshot.items {
             let dupSha = !item.originalSha256.isEmpty && acceptedShas.contains(item.originalSha256)
@@ -499,6 +540,7 @@ public struct BatchImportEngine: Sendable {
 
             if item.isDuplicate { vaultDuplicates += 1 }
             if item.hasAutoDetections { autoTagged += 1 }
+            if !item.isDuplicate && item.embeddedMeta != nil { autoRoutable += 1 }
             finalItems.append(item)
         }
 
@@ -509,6 +551,145 @@ public struct BatchImportEngine: Sendable {
             vaultDuplicateCount: vaultDuplicates,
             inBatchSkippedCount: inBatchSkipped,
             autoTaggedCount: autoTagged,
+            autoRoutableOmniVaultCount: autoRoutable,
+            wasCancelled: cancelFlag.isCancelled
+        )
+    }
+
+    /// Commits images carrying authentic embedded OmniVaultX metadata straight into the project Vault
+    /// (preserving 1:1 tags, character links, original filename, and Copy/Move semantics), while keeping
+    /// non-OmniVaultX items in Triage and skipping already-present OmniVaultX duplicates.
+    public static func commitAutoRoutedOmniVaultItems(
+        items: [TriageItem],
+        repository: VaultRepository,
+        projectId: String?,
+        vaultRoot: URL,
+        existingCharacters: [VaultCharacter],
+        moveSource: Bool,
+        cancelFlag: AtomicCancelFlag = AtomicCancelFlag(),
+        onProgress: (@Sendable (Int, Int, String) -> Void)? = nil
+    ) -> AutoVaultImportResult {
+        let fm = FileManager.default
+        var charByLowerName: [String: VaultCharacter] = [:]
+        for ch in existingCharacters {
+            charByLowerName[ch.name.lowercased()] = ch
+        }
+
+        var routableTotal = 0
+        for item in items where item.embeddedMeta != nil && !item.isDuplicate {
+            routableTotal += 1
+        }
+        if routableTotal > 0 {
+            try? fm.createDirectory(at: vaultRoot, withIntermediateDirectories: true)
+        }
+
+        var importedAssets: [VaultAsset] = []
+        var createdCharacters: [VaultCharacter] = []
+        var remainingTriage: [TriageItem] = []
+        var skippedOmniDuplicates = 0
+        var failedCount = 0
+        var routedProcessed = 0
+
+        for item in items {
+            guard let embedded = item.embeddedMeta else {
+                remainingTriage.append(item)
+                continue
+            }
+
+            if item.isDuplicate {
+                skippedOmniDuplicates += 1
+                continue
+            }
+
+            if cancelFlag.isCancelled {
+                remainingTriage.append(item)
+                continue
+            }
+
+            routedProcessed += 1
+            onProgress?(routedProcessed, routableTotal, item.filename)
+
+            var resolvedCharacter: VaultCharacter? = nil
+            if let embeddedChar = embedded.character?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !embeddedChar.isEmpty {
+                let lowerKey = embeddedChar.lowercased()
+                if let match = charByLowerName[lowerKey] {
+                    resolvedCharacter = match
+                } else {
+                    do {
+                        let created = try repository.createCharacter(projectId: projectId, name: embeddedChar)
+                        charByLowerName[lowerKey] = created
+                        createdCharacters.append(created)
+                        resolvedCharacter = created
+                    } catch {
+                        resolvedCharacter = nil
+                    }
+                }
+            }
+
+            let folderSlug = resolvedCharacter
+                .map { ImageIntegrityEngine.slugify($0.name) }
+                .flatMap { $0.isEmpty ? nil : $0 } ?? "_Inbox"
+            let targetDir = vaultRoot.appendingPathComponent(folderSlug, isDirectory: true)
+            try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+            let destURL = VaultStore.uniqueDestinationURL(in: targetDir, filename: item.filename)
+            let assetId = item.id
+            let shortId = String(assetId.prefix(4)).lowercased()
+            let ext = item.sourceURL.pathExtension.isEmpty ? "png" : item.sourceURL.pathExtension.lowercased()
+            let sortedTags = Array(item.assignedTags)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+
+            do {
+                if moveSource {
+                    try fm.moveItem(at: item.sourceURL, to: destURL)
+                } else {
+                    try fm.copyItem(at: item.sourceURL, to: destURL)
+                }
+
+                let finalSize = (try? fm.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?.int64Value ?? item.fileSize
+                let currentSha = (try? ImageIntegrityEngine.computeFileSHA256(url: destURL)) ?? item.originalSha256
+
+                let asset = VaultAsset(
+                    id: assetId,
+                    shortId: shortId,
+                    filename: destURL.lastPathComponent,
+                    filePath: destURL.path,
+                    originalFilename: item.filename,
+                    originalSha256: item.originalSha256,
+                    currentSha256: currentSha,
+                    pixelHash: item.pixelHash,
+                    dhash: item.dhash,
+                    width: item.width,
+                    height: item.height,
+                    fileSize: finalSize,
+                    fileExtension: ext,
+                    characterId: resolvedCharacter?.id,
+                    projectId: projectId,
+                    storyChapter: nil,
+                    rating: 0,
+                    prompt: item.prompt,
+                    negativePrompt: item.negativePrompt,
+                    modelName: item.modelName,
+                    seed: item.seed,
+                    sourceTool: item.sourceTool,
+                    tags: sortedTags
+                )
+                try repository.insertAsset(asset)
+                importedAssets.append(asset)
+            } catch {
+                failedCount += 1
+            }
+        }
+
+        return AutoVaultImportResult(
+            importedAssets: importedAssets,
+            skippedOmniDuplicates: skippedOmniDuplicates,
+            createdCharacters: createdCharacters,
+            failedCount: failedCount,
+            remainingTriageItems: remainingTriage,
             wasCancelled: cancelFlag.isCancelled
         )
     }
@@ -520,7 +701,8 @@ public struct BatchImportEngine: Sendable {
         presetTags: Set<String>,
         availableTags: [VaultTag],
         characters: [VaultCharacter],
-        tagCategoryMap: [String: String]
+        tagCategoryMap: [String: String],
+        autoRouteOmniVaultToVault: Bool = false
     ) -> TriageItem {
         let sha = (try? ImageIntegrityEngine.computeFileSHA256(url: fileURL)) ?? ""
         let fp = ImageIntegrityEngine.computePixelFingerprint(url: fileURL)
@@ -531,6 +713,45 @@ public struct BatchImportEngine: Sendable {
             sha256: sha,
             pixelHash: fp.pixelHash
         )
+
+        if autoRouteOmniVaultToVault, let embeddedMeta = meta.embeddedMeta {
+            let charId: String? = embeddedMeta.character.flatMap { embeddedChar in
+                characters.first(where: { $0.name.caseInsensitiveCompare(embeddedChar) == .orderedSame })?.id
+            }
+            var seenLower: Set<String> = []
+            var exactTags: [String] = []
+            for rawTag in embeddedMeta.tags {
+                let trimmed = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let lower = trimmed.lowercased()
+                guard seenLower.insert(lower).inserted else { continue }
+                exactTags.append(trimmed)
+            }
+
+            return TriageItem(
+                id: UUID().uuidString,
+                sourceURL: fileURL,
+                filename: fileURL.lastPathComponent,
+                width: fp.width,
+                height: fp.height,
+                fileSize: fp.fileSize,
+                originalSha256: sha,
+                pixelHash: fp.pixelHash,
+                dhash: fp.dhash,
+                prompt: meta.prompt,
+                negativePrompt: meta.negativePrompt,
+                modelName: meta.modelName,
+                seed: meta.seed,
+                sourceTool: meta.sourceTool,
+                embeddedMeta: embeddedMeta,
+                duplicateOfAsset: duplicate,
+                decision: .undecided,
+                assignedCharacterId: charId,
+                assignedTags: Set(exactTags),
+                autoTaggedTags: [],
+                isCharacterAutoDetected: false
+            )
+        }
 
         var charId = presetCharacterId
         if charId == nil, let embeddedChar = meta.embeddedMeta?.character {

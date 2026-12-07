@@ -1486,7 +1486,7 @@ extension RightInspectorView {
                                 vaultStore.selectedPlacementId = item.page.placement.id
                                 navState.openSubTab("story.chapters", in: .story)
                             }
-                            Button("Open in Finish") {
+                            Button("Open in Pages") {
                                 vaultStore.selectedFinishPlacementId = item.page.placement.id
                                 navState.openSubTab("finish.workbench", in: .finish)
                             }

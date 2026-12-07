@@ -66,6 +66,91 @@ extension VaultStore {
         setWorkflowStage(finished ? .ready : nil, forAssetIds: assetIds)
     }
 
+    public func togglePlacementSpeechBubbleDone(_ placement: StoryPlacement) {
+        setPlacementSpeechBubbleDone(placement, done: !placement.isSpeechBubbleDone)
+    }
+
+    public func setPlacementSpeechBubbleDone(_ placement: StoryPlacement, done: Bool) {
+        let chapterId = storyBeats.first(where: { $0.id == placement.beatId })?.chapterId
+        let beforeLettered = chapterId.map { effectiveLetteredPagesCount(forChapterId: $0) } ?? 0
+
+        do {
+            try repository.setPlacementSpeechBubbleDone(placementId: placement.id, done: done)
+            if let chId = chapterId,
+               let ch = storyChapters.first(where: { $0.id == chId }),
+               (ch.isLetteringComplete || ch.letteredPagesOverride != nil) {
+                try repository.setChapterLetteringProgress(
+                    chapterId: chId,
+                    isComplete: false,
+                    letteredPagesOverride: nil
+                )
+            }
+            if let projectId = selectedProject?.id {
+                storyPlacements = try repository.fetchPlacements(projectId: projectId)
+                storyChapters = try repository.fetchChapters(projectId: projectId)
+                if let chId = chapterId {
+                    let afterLettered = effectiveLetteredPagesCount(forChapterId: chId)
+                    let delta = afterLettered - beforeLettered
+                    if delta != 0 {
+                        try? repository.logProductionActivity(
+                            projectId: projectId,
+                            type: .speechBubbles,
+                            delta: delta,
+                            dayKey: PublishPlannerEngine.dayKey(for: Date()),
+                            chapterId: chId
+                        )
+                        let thirtyDaysAgo = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+                        let sinceKey = PublishPlannerEngine.dayKey(for: thirtyDaysAgo)
+                        productionActivityLogs = (try? repository.fetchProductionActivityLogs(projectId: projectId, sinceDayKey: sinceKey)) ?? productionActivityLogs
+                    }
+                }
+            }
+        } catch {
+            showToast("Could not update Speech Bubbles status: \(error.localizedDescription)")
+        }
+    }
+
+    public func setChapterSpeechBubbles(_ chapter: StoryChapter, done: Bool) {
+        let chPages = orderedStoryPages.filter { $0.chapter.id == chapter.id }
+        guard !chPages.isEmpty else {
+            showToast("No placed pages in '\(chapter.title)'.")
+            return
+        }
+
+        let beforeLettered = effectiveLetteredPagesCount(forChapterId: chapter.id)
+        do {
+            try repository.setChapterPlacementsSpeechBubbleDone(chapterId: chapter.id, done: done)
+            try repository.setChapterLetteringProgress(
+                chapterId: chapter.id,
+                isComplete: false,
+                letteredPagesOverride: nil
+            )
+            if let projectId = selectedProject?.id {
+                storyPlacements = try repository.fetchPlacements(projectId: projectId)
+                storyChapters = try repository.fetchChapters(projectId: projectId)
+                let afterLettered = effectiveLetteredPagesCount(forChapterId: chapter.id)
+                let delta = afterLettered - beforeLettered
+                if delta != 0 {
+                    try? repository.logProductionActivity(
+                        projectId: projectId,
+                        type: .speechBubbles,
+                        delta: delta,
+                        dayKey: PublishPlannerEngine.dayKey(for: Date()),
+                        chapterId: chapter.id
+                    )
+                    let thirtyDaysAgo = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+                    let sinceKey = PublishPlannerEngine.dayKey(for: thirtyDaysAgo)
+                    productionActivityLogs = (try? repository.fetchProductionActivityLogs(projectId: projectId, sinceDayKey: sinceKey)) ?? productionActivityLogs
+                }
+            }
+            showToast(done
+                ? "Marked all pages in '\(chapter.title)' as Bubbles Done."
+                : "Cleared Speech Bubbles status in '\(chapter.title)'.")
+        } catch {
+            showToast("Could not update chapter Speech Bubbles: \(error.localizedDescription)")
+        }
+    }
+
     public var availablePublishICCProfiles: [PublishICCProfileOption] {
         var options = PublishICCProfileOption.discoverCMYKProfiles()
         for custom in customPublishICCProfiles where !options.contains(where: { $0.id == custom.id }) {
@@ -461,6 +546,9 @@ extension VaultStore {
         let eff = max(0, max(summary.chapter.targetPages, summary.totalPlaced))
         if summary.isPdfReady && !summary.isChapterPdfOutdated {
             return eff
+        }
+        if summary.speechBubblesDoneCount > 0 {
+            return min(eff, summary.speechBubblesDoneCount)
         }
         if summary.chapter.isLetteringComplete {
             return eff

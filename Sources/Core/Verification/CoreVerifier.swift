@@ -2897,7 +2897,966 @@ public struct CoreVerifier {
         }
         print("[PASS] 29. Hardening: SQLite busy_timeout & Savepoints, query() Step Errors, OmniFormatters & CGImage ThumbnailCache")
 
-        print("=== All 29 OmniVaultX Core Verification Checks Passed ===")
+        // 30. Pages Status Ledger: Per-Page Speech Bubbles Migration, Roll-Up & Placement Preservation
+        let schemaDb30 = try SQLiteDatabase(path: dbURL.path)
+        let placementCols30: [String] = try schemaDb30.query(sql: "PRAGMA table_info(story_placements);") { stmt in
+            SQLiteDatabase.columnString(stmt, index: 1).lowercased()
+        }
+        guard placementCols30.contains("is_speech_bubble_done") else {
+            throw VerificationError.failed("story_placements missing is_speech_bubble_done column")
+        }
+
+        // Legacy schema migration check (pre-is_speech_bubble_done story_placements table)
+        let legacyDbPath30 = tempRoot.appendingPathComponent("legacy_p30.sqlite").path
+        let legacyDb30 = try SQLiteDatabase(path: legacyDbPath30)
+        try legacyDb30.execute(sql: """
+            CREATE TABLE story_placements (
+                id TEXT PRIMARY KEY,
+                beat_id TEXT NOT NULL,
+                asset_id TEXT NOT NULL,
+                sort_order INTEGER NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+        """)
+        _ = try VaultRepository(databasePath: legacyDbPath30)
+        let migratedCols30: [String] = try legacyDb30.query(sql: "PRAGMA table_info(story_placements);") { stmt in
+            SQLiteDatabase.columnString(stmt, index: 1).lowercased()
+        }
+        guard migratedCols30.contains("is_speech_bubble_done") else {
+            throw VerificationError.failed("Legacy story_placements migration did not add is_speech_bubble_done")
+        }
+
+        let p30Project = try repo.createProject(name: "Pages Ledger Book", volume: "Vol. 01")
+        let p30Ch = try repo.createChapter(projectId: p30Project.id, title: "Ledger Ch 1", targetPages: 3)
+        let p30Beats = try repo.fetchBeats(projectId: p30Project.id)
+        guard let p30Beat1 = p30Beats.first(where: { $0.chapterId == p30Ch.id }) else {
+            throw VerificationError.failed("Check 30 initial beat missing")
+        }
+        let p30Beat2 = try repo.createBeat(chapterId: p30Ch.id, title: "Beat 2", targetPages: 0)
+
+        var p30PlacedAssets: [VaultAsset] = []
+        var p30PlacementIds: [String] = []
+        for idx in 0..<3 {
+            let aid = UUID().uuidString
+            let isArtReady = idx < 2
+            let asset = VaultAsset(
+                id: aid,
+                shortId: String(aid.prefix(4)).lowercased(),
+                filename: "p30_\(idx).png",
+                filePath: plannerDummyPageURL.path,
+                originalFilename: "p30_\(idx).png",
+                originalSha256: "p30_orig_\(aid)",
+                currentSha256: "p30_curr_\(aid)",
+                pixelHash: "p30_pix_\(aid)",
+                dhash: UInt64(idx + 3000),
+                width: 1600,
+                height: 2400,
+                fileSize: 1024,
+                fileExtension: "png",
+                projectId: p30Project.id,
+                tags: isArtReady ? [WorkflowStage.ready.tag] : []
+            )
+            try repo.insertAsset(asset)
+            let pl = try repo.addPlacement(beatId: p30Beat1.id, assetId: aid)
+            p30PlacedAssets.append(asset)
+            p30PlacementIds.append(pl.id)
+        }
+
+        try repo.setPlacementSpeechBubbleDone(placementId: p30PlacementIds[0], done: true)
+        try repo.setPlacementSpeechBubbleDone(placementId: p30PlacementIds[1], done: true)
+
+        let p30FetchedPlacements = try repo.fetchPlacements(projectId: p30Project.id)
+        guard p30FetchedPlacements.map(\.isSpeechBubbleDone) == [true, true, false] else {
+            throw VerificationError.failed("Expected [true, true, false] speech bubble states, got \(p30FetchedPlacements.map(\.isSpeechBubbleDone))")
+        }
+
+        let p30AssetsFetched = try repo.fetchAssets(projectId: p30Project.id)
+        let p30AssetsById = Dictionary(uniqueKeysWithValues: p30AssetsFetched.map { ($0.id, $0) })
+        let p30ChaptersFetched = try repo.fetchChapters(projectId: p30Project.id)
+        let p30BeatsFetched = try repo.fetchBeats(projectId: p30Project.id)
+
+        let p30PreFlight = PublishExportEngine.buildPreFlightReport(
+            chapters: p30ChaptersFetched,
+            beats: p30BeatsFetched,
+            placements: p30FetchedPlacements,
+            assetsById: p30AssetsById
+        )
+        guard p30PreFlight.speechBubblesDoneCount == 2,
+              p30PreFlight.fullyCompleteCount == 2,
+              p30PreFlight.chapterSummaries.first?.speechBubblesDoneCount == 2 else {
+            throw VerificationError.failed("PreFlightReport per-page speech bubbles mismatch: total=\(p30PreFlight.speechBubblesDoneCount), complete=\(p30PreFlight.fullyCompleteCount)")
+        }
+
+        var p30Plan = ProjectPublishPlan.defaultPlan(for: p30Project.id)
+        p30Plan.plannedPublishDate = deadline60d
+        try repo.logProductionActivity(
+            projectId: p30Project.id,
+            type: .speechBubbles,
+            delta: 2,
+            dayKey: PublishPlannerEngine.dayKey(for: anchorDate),
+            chapterId: p30Ch.id
+        )
+        let p30Logs = try repo.fetchProductionActivityLogs(
+            projectId: p30Project.id,
+            sinceDayKey: PublishPlannerEngine.dayKey(for: anchorDate)
+        )
+        let p30QuotaEmpty = StoryQuotaReport(
+            storyWideItems: [], chapterGroups: [], allItems: [], placedPageCount: 3,
+            totalQuotas: 0, metQuotas: 0, missingQuotas: 0,
+            totalRequiredHits: 0, totalFulfilledCappedHits: 0, totalMissingHits: 0
+        )
+        let p30Report = PublishPlannerEngine.buildReport(
+            plan: p30Plan,
+            settings: defaultPlannerSettings,
+            preFlight: p30PreFlight,
+            storyQuotaReport: p30QuotaEmpty,
+            assets: p30AssetsFetched,
+            activityLogs: p30Logs,
+            now: anchorDate,
+            calendar: utcCal
+        )
+        guard p30Report.totalLetteredPages == 2,
+              p30Report.remainingLetteringPages == 1,
+              p30Report.chapterMilestones.first?.letteringSource == .perPage,
+              abs(p30Report.totalProgressRatio - (2.0 / 3.0)) < 0.0001,
+              p30Report.dailyWorkload.bubblesIstToday == 2 else {
+            throw VerificationError.failed("PublishPlanner per-page roll-up mismatch: lettered=\(p30Report.totalLetteredPages), source=\(String(describing: p30Report.chapterMilestones.first?.letteringSource)), ratio=\(p30Report.totalProgressRatio), today=\(p30Report.dailyWorkload.bubblesIstToday)")
+        }
+
+        // Bulk chapter toggle sets all placed pages Done ✓
+        try repo.setChapterPlacementsSpeechBubbleDone(chapterId: p30Ch.id, done: true)
+        let p30PlacementsAll = try repo.fetchPlacements(projectId: p30Project.id)
+        let p30PreFlightAll = PublishExportEngine.buildPreFlightReport(
+            chapters: p30ChaptersFetched,
+            beats: p30BeatsFetched,
+            placements: p30PlacementsAll,
+            assetsById: p30AssetsById
+        )
+        let p30ReportAll = PublishPlannerEngine.buildReport(
+            plan: p30Plan,
+            settings: defaultPlannerSettings,
+            preFlight: p30PreFlightAll,
+            storyQuotaReport: p30QuotaEmpty,
+            assets: p30AssetsFetched,
+            activityLogs: p30Logs,
+            now: anchorDate,
+            calendar: utcCal
+        )
+        guard p30PreFlightAll.speechBubblesDoneCount == 3,
+              p30ReportAll.totalLetteredPages == 3,
+              p30ReportAll.remainingLetteringPages == 0 else {
+            throw VerificationError.failed("Bulk chapter setChapterPlacementsSpeechBubbleDone failed")
+        }
+
+        // Moving placement across beats preserves is_speech_bubble_done
+        try repo.movePlacementsForAsset(assetId: p30PlacedAssets[0].id, projectId: p30Project.id, toBeatId: p30Beat2.id)
+        let p30PlacementsAfterMove = try repo.fetchPlacements(projectId: p30Project.id)
+        guard let movedP30 = p30PlacementsAfterMove.first(where: { $0.assetId == p30PlacedAssets[0].id }),
+              movedP30.beatId == p30Beat2.id,
+              movedP30.isSpeechBubbleDone == true else {
+            throw VerificationError.failed("movePlacementsForAsset did not preserve is_speech_bubble_done")
+        }
+
+        try repo.deleteProject(id: p30Project.id)
+        print("[PASS] 30. Pages Status Ledger: Per-Page Speech Bubbles, Planner Roll-Up & Placement Preservation")
+
+        // Check 31: Workspace 2 Phase 1 (AI-Manga Production Manager)
+        let w2Project = try repo.createProject(name: "Verify W2 Production", volume: "Vol 1", status: "Active")
+        let expectedW2Tables = [
+            "w2_project_config", "w2_character_profiles", "w2_sections",
+            "w2_chapters", "w2_pages", "w2_page_candidates",
+            "w2_qc_issues", "w2_checklists", "w2_exports"
+        ]
+        let existingTables = try repo.db.query(
+            sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'w2_%';"
+        ) { stmt in
+            SQLiteDatabase.columnString(stmt, index: 0)
+        }
+        let existingTableSet = Set(existingTables)
+        for tableName in expectedW2Tables {
+            guard existingTableSet.contains(tableName) else {
+                throw VerificationError.failed("Workspace 2 missing expected table: \(tableName)")
+            }
+        }
+
+        // Verify Config + T-14 + Deadline History
+        var w2Config = try repo.fetchW2ProjectConfig(projectId: w2Project.id)
+        w2Config.targetDeadline = "2026-06-30"
+        w2Config.deadlineHistory.append(W2DeadlineHistoryEntry(
+            previousDeadline: nil,
+            newDeadline: "2026-06-30",
+            reason: "Initial verification deadline"
+        ))
+        try repo.upsertW2ProjectConfig(w2Config)
+        let loadedW2Config = try repo.fetchW2ProjectConfig(projectId: w2Project.id)
+        guard loadedW2Config.tMinus14Date == "2026-06-16",
+              loadedW2Config.deadlineHistory.count == 1 else {
+            throw VerificationError.failed("Workspace 2 T-14 computation or deadline history failed")
+        }
+
+        // Verify Character Profile + Prompt Baseline
+        let w2Char = try repo.createCharacter(projectId: w2Project.id, name: "Ren Kurosawa", species: "Human", role: "Lead")
+        let w2Profile = W2CharacterProfile(
+            characterId: w2Char.id,
+            projectId: w2Project.id,
+            visualIdentitySummary: "messy dark hair, scarred brow, worn trenchcoat",
+            promptBaseline: "Ren Kurosawa, lean swordsman, messy black hair, vertical scar over left eyebrow, worn dark coat",
+            promptConstraints: "keep left brow scar consistent, no color",
+            approvedReferenceAssetIds: [],
+            signatureProps: "wrapped katana"
+        )
+        try repo.upsertW2CharacterProfile(w2Profile)
+        let fetchedProfiles = try repo.fetchW2CharacterProfiles(projectId: w2Project.id)
+        guard fetchedProfiles.first?.promptBaseline == w2Profile.promptBaseline else {
+            throw VerificationError.failed("Workspace 2 character profile roundtrip failed")
+        }
+
+        // Verify Section, 12p Spread Scaffold, and 17p Over-Max Advisory
+        let w2Section = try repo.createW2Section(projectId: w2Project.id, title: "Act I", subtitle: "Opening")
+        let scaffolded12 = try repo.createW2Chapter(
+            projectId: w2Project.id,
+            sectionId: w2Section.id,
+            title: "Rain at Station 9",
+            targetPageCount: 12,
+            scaffold: .standard12Pages
+        )
+        guard scaffolded12.pages.count == 12,
+              scaffolded12.pages.first?.spreadNumber == 1,
+              scaffolded12.pages.last?.spreadNumber == 6 else {
+            throw VerificationError.failed("Workspace 2 12-page spread scaffold did not generate 12 pages across 6 spreads")
+        }
+
+        var page1 = scaffolded12.pages[0]
+        page1.primaryCharacterId = w2Char.id
+        page1.sceneDescription = "Standing beneath flickering station lamp in rain"
+        page1.poseAction = "coat collar raised, hand resting on hilt"
+        page1.expression = "calm vigilance"
+        page1.cameraShot = "low-angle medium shot"
+        page1.specialInstructions = "strong rim highlight on raindrops"
+        try repo.updateW2Page(page1)
+
+        let builtPrompt = Workspace2PromptBuilder.build(
+            page: page1,
+            projectConfig: loadedW2Config,
+            primaryCharacterProfile: w2Profile,
+            primaryCharacter: w2Char
+        )
+        for requiredBlock in [
+            "[CHARACTER BASE]", "[POSE]", "[EXPRESSION]", "[SCENE]",
+            "[CAMERA AND COMPOSITION]", "[STYLE]", "[CONSTRAINTS]", "[SPECIAL INSTRUCTIONS]"
+        ] {
+            guard builtPrompt.finalText.contains(requiredBlock) else {
+                throw VerificationError.failed("7-block prompt missing block: \(requiredBlock)")
+            }
+        }
+
+        // Verify Non-Destructive v1/v2/v3 Versioning + Selection + Rejection
+        let candDir = tempRoot.appendingPathComponent("w2_cands", isDirectory: true)
+        try FileManager.default.createDirectory(at: candDir, withIntermediateDirectories: true)
+        var createdCandidates: [W2PageCandidate] = []
+        for idx in 1...3 {
+            let fURL = candDir.appendingPathComponent("p1_v\(idx).png")
+            try writePlainPNG(at: fURL, width: 64 + idx, height: 96)
+            let cand = try repo.addW2Candidate(
+                projectId: w2Project.id,
+                pageId: page1.id,
+                filePath: fURL.path,
+                originalFilename: fURL.lastPathComponent,
+                width: 64 + idx,
+                height: 96,
+                promptUsed: builtPrompt.finalText
+            )
+            createdCandidates.append(cand)
+        }
+        try repo.selectW2Candidate(pageId: page1.id, candidateId: createdCandidates[1].id)
+        try repo.setW2CandidateRejection(candidateId: createdCandidates[0].id, isRejected: true, rejectionNote: "Extra finger artifact")
+
+        let fetchedCandidates = try repo.fetchW2Candidates(projectId: w2Project.id).filter { $0.pageId == page1.id }
+        let vSelected = fetchedCandidates.first(where: { $0.id == createdCandidates[1].id })
+        let vRejected = fetchedCandidates.first(where: { $0.id == createdCandidates[0].id })
+        guard fetchedCandidates.count == 3,
+              Set(fetchedCandidates.map(\.versionNumber)) == [1, 2, 3],
+              vSelected?.isSelected == true,
+              vRejected?.isRejected == true,
+              vRejected?.rejectionNote == "Extra finger artifact" else {
+            throw VerificationError.failed("Workspace 2 candidate versioning/selection/rejection failed")
+        }
+
+        // Verify Reorder Renumbers Page & Spread Numbers Cleanly
+        var reorderedIds = scaffolded12.pages.map(\.id)
+        reorderedIds.swapAt(0, 2)
+        try repo.reorderW2Pages(chapterId: scaffolded12.chapter.id, orderedPageIds: reorderedIds)
+        let afterReorder = try repo.fetchW2Pages(projectId: w2Project.id)
+            .filter { $0.chapterId == scaffolded12.chapter.id }
+            .sorted { $0.pageNumber < $1.pageNumber }
+        guard afterReorder[0].id == reorderedIds[0],
+              afterReorder[0].pageNumber == 1,
+              afterReorder[0].spreadNumber == 1,
+              afterReorder[2].id == reorderedIds[2],
+              afterReorder[2].pageNumber == 3,
+              afterReorder[2].spreadNumber == 2 else {
+            throw VerificationError.failed("Workspace 2 reorderW2Pages failed to renumber page/spread numbers")
+        }
+
+        // Verify Over-16p Guardrail Diagnostic Severity
+        let overMaxAssessment = Workspace2DiagnosticsEngine.assessChapterLength(
+            actualPageCount: 17,
+            targetPageCount: 17,
+            config: loadedW2Config
+        )
+        guard overMaxAssessment.severity == .overMax else {
+            throw VerificationError.failed("Expected 17-page chapter to trigger .overMax assessment")
+        }
+
+        try repo.deleteProject(id: w2Project.id)
+        print("[PASS] 31. Workspace 2 Phase 1: Isolated w2_* Tables, Spread Scaffold, 7-Block Prompt, Non-Destructive Candidates & Diagnostics")
+
+        // Check 32: Workspace 3 Option A (Blueprint Enhancements Over Real Story Chapters, Beats, Placements & Characters)
+        let w3Project = try repo.createProject(name: "Verify W3 Option A", volume: "Vol 1", status: "Active")
+        let expectedW3Tables = ["w3_chapter_guardrails", "w3_beat_specs", "w3_beat_candidates"]
+        let w3TablesFound = try repo.db.query(
+            sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'w3_%';"
+        ) { SQLiteDatabase.columnString($0, index: 0) }
+        let w3TableSet = Set(w3TablesFound)
+        for tableName in expectedW3Tables {
+            guard w3TableSet.contains(tableName) else {
+                throw VerificationError.failed("Workspace 3 missing expected table: \(tableName)")
+            }
+        }
+
+        let w3Char = try repo.createCharacter(projectId: w3Project.id, name: "Mina Sato", species: "Human", role: "Lead")
+        let w3CharProfile = W2CharacterProfile(
+            characterId: w3Char.id,
+            projectId: w3Project.id,
+            visualIdentitySummary: "bob-cut silver hair, dark coat",
+            promptBaseline: "Mina Sato, sharp eyes, silver bob hair, belted dark coat",
+            promptConstraints: "consistent silver hair shine, no color accents",
+            approvedReferenceAssetIds: [],
+            signatureProps: "brass pocket compass"
+        )
+        try repo.upsertW2CharacterProfile(w3CharProfile)
+        var w3Config = try repo.fetchW2ProjectConfig(projectId: w3Project.id)
+        w3Config.targetDeadline = "2026-07-15"
+        try repo.upsertW2ProjectConfig(w3Config)
+
+        let w3Chapter = try repo.createChapter(projectId: w3Project.id, title: "Station Prologue", targetPages: 17)
+        let w3Guardrail = W3ChapterGuardrail(
+            chapterId: w3Chapter.id,
+            projectId: w3Project.id,
+            standardMaxPages: 12,
+            hardWarnMaxPages: 16,
+            overLimitJustification: "Two-part confrontation requires 17 pages."
+        )
+        try repo.upsertW3ChapterGuardrail(w3Guardrail)
+        let fetchedGuardrails = try repo.fetchW3ChapterGuardrails(projectId: w3Project.id)
+        let w3Assessment = Workspace3GuardrailsEngine.assessChapter(
+            chapter: w3Chapter,
+            placedCount: 17,
+            guardrail: fetchedGuardrails.first,
+            config: w3Config
+        )
+        guard w3Assessment.severity == .overMax,
+              w3Assessment.missingJustification == false else {
+            throw VerificationError.failed("Workspace 3 chapter guardrail assessment failed for 17p chapter with justification")
+        }
+
+        let w3Beat = try repo.createBeat(chapterId: w3Chapter.id, title: "Platform Arrival", description: "Rainy midnight platform", targetPages: 4)
+        let w3Spec = W3BeatSpec(
+            beatId: w3Beat.id,
+            projectId: w3Project.id,
+            primaryCharacterId: w3Char.id,
+            sceneDescription: "Mina steps off the empty train onto slick wet concrete",
+            poseAction: "gripping coat lapel, raising brass compass",
+            expression: "cool determination",
+            cameraShot: "wide tracking medium shot",
+            backgroundPreference: .minimal,
+            transitionCut: .sceneToScene,
+            changeFromPrevious: "New station location established",
+            specialInstructions: "crisp ink contrast on rain"
+        )
+        try repo.upsertW3BeatSpec(w3Spec)
+        let fetchedSpecs = try repo.fetchW3BeatSpecs(projectId: w3Project.id)
+        guard let savedSpec = fetchedSpecs.first(where: { $0.beatId == w3Beat.id }) else {
+            throw VerificationError.failed("Workspace 3 beat spec roundtrip failed")
+        }
+        let adaptedW3Prompt = Workspace2PromptBuilder.build(
+            page: savedSpec.toW2PageAdapter(for: w3Beat, chapterPageIndex: 0),
+            projectConfig: w3Config,
+            primaryCharacterProfile: w3CharProfile,
+            primaryCharacter: w3Char
+        )
+        for block in ["[CHARACTER BASE]", "[POSE]", "[EXPRESSION]", "[SCENE]", "[CAMERA AND COMPOSITION]", "[STYLE]", "[CONSTRAINTS]", "[SPECIAL INSTRUCTIONS]"] {
+            guard adaptedW3Prompt.finalText.contains(block) else {
+                throw VerificationError.failed("Workspace 3 beat prompt missing block \(block)")
+            }
+        }
+
+        let w3CandDir = tempRoot.appendingPathComponent("w3_cands", isDirectory: true)
+        try FileManager.default.createDirectory(at: w3CandDir, withIntermediateDirectories: true)
+        var w3Assets: [VaultAsset] = []
+        var w3Candidates: [W3BeatCandidate] = []
+        for idx in 1...3 {
+            let pngURL = w3CandDir.appendingPathComponent("beat_v\(idx).png")
+            try writePlainPNG(at: pngURL, width: 70 + idx, height: 100)
+            let aid = UUID().uuidString
+            let sha = try ImageIntegrityEngine.computeFileSHA256(url: pngURL)
+            let asset = VaultAsset(
+                id: aid,
+                shortId: String(aid.prefix(4)).lowercased(),
+                filename: pngURL.lastPathComponent,
+                filePath: pngURL.path,
+                originalFilename: pngURL.lastPathComponent,
+                originalSha256: sha,
+                currentSha256: sha,
+                pixelHash: "70x100:\(sha.prefix(16))",
+                dhash: UInt64(idx),
+                width: 70 + idx,
+                height: 100,
+                fileSize: 512,
+                fileExtension: "png",
+                characterId: w3Char.id,
+                projectId: w3Project.id
+            )
+            try repo.insertAsset(asset)
+            w3Assets.append(asset)
+            let cand = try repo.addW3BeatCandidate(
+                projectId: w3Project.id,
+                beatId: w3Beat.id,
+                assetId: asset.id,
+                filePath: pngURL.path,
+                originalFilename: pngURL.lastPathComponent,
+                width: 70 + idx,
+                height: 100,
+                promptUsed: adaptedW3Prompt.finalText
+            )
+            w3Candidates.append(cand)
+        }
+
+        let initialPlacement = try repo.addPlacement(beatId: w3Beat.id, assetId: w3Assets[0].id, notes: "Speech bubble ready", isSpeechBubbleDone: true)
+        try repo.selectW3BeatCandidate(beatId: w3Beat.id, candidateId: w3Candidates[0].id, assetId: w3Assets[0].id, placementId: initialPlacement.id)
+        try repo.replacePlacementAsset(placementId: initialPlacement.id, newAssetId: w3Assets[1].id)
+        try repo.selectW3BeatCandidate(beatId: w3Beat.id, candidateId: w3Candidates[1].id, assetId: w3Assets[1].id, placementId: initialPlacement.id)
+        try repo.setW3BeatCandidateRejection(candidateId: w3Candidates[2].id, isRejected: true, rejectionNote: "Inconsistent coat belt")
+
+        let afterW3Placements = try repo.fetchPlacements(projectId: w3Project.id)
+        let upgradedPlacement = afterW3Placements.first(where: { $0.id == initialPlacement.id })
+        let fetchedW3Cands = try repo.fetchW3BeatCandidates(projectId: w3Project.id)
+        guard upgradedPlacement?.assetId == w3Assets[1].id,
+              upgradedPlacement?.isSpeechBubbleDone == true,
+              fetchedW3Cands.first(where: { $0.id == w3Candidates[1].id })?.isSelected == true,
+              fetchedW3Cands.first(where: { $0.id == w3Candidates[2].id })?.rejectionNote == "Inconsistent coat belt" else {
+            throw VerificationError.failed("Workspace 3 candidate versioning or in-place placement upgrade failed")
+        }
+
+        try repo.deleteChapter(id: w3Chapter.id)
+        guard try repo.fetchW3ChapterGuardrails(projectId: w3Project.id).isEmpty,
+              try repo.fetchW3BeatSpecs(projectId: w3Project.id).isEmpty,
+              try repo.fetchW3BeatCandidates(projectId: w3Project.id).isEmpty else {
+            throw VerificationError.failed("Deleting StoryChapter did not cascade-delete w3_* child records")
+        }
+
+        try repo.deleteProject(id: w3Project.id)
+        print("[PASS] 32. Workspace 3 Option A: Blueprint Guardrails, 7-Block Prompt, Beat Candidates & In-Place StoryPlacement Upgrade")
+
+        // Check 33: Strict OmniVaultX Metadata Auto-Routing (OmniVaultX -> Vault, New -> Triage)
+        let p33Project = try repo.createProject(name: "Verify AutoRoute 33", volume: "Vol 1", status: "Active")
+        let p33ExistingChar = try repo.createCharacter(projectId: p33Project.id, name: "PresetOther", species: "Human", role: "Side")
+        let p33VaultDir = tempRoot.appendingPathComponent("p33_vault", isDirectory: true)
+        let p33DropDir = tempRoot.appendingPathComponent("p33_drop", isDirectory: true)
+        try FileManager.default.createDirectory(at: p33VaultDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: p33DropDir, withIntermediateDirectories: true)
+
+        // 1) Seed one existing OmniVaultX asset already in Vault to verify duplicate skip
+        let p33DupVaultFile = p33VaultDir.appendingPathComponent("omni_duplicate.png")
+        try writePlainPNG(at: p33DupVaultFile, width: 64, height: 64)
+        let dupFP = ImageIntegrityEngine.computePixelFingerprint(url: p33DupVaultFile)
+        let dupMeta = EmbeddedOmniVaultMetadata(id: "p33-existing-id", character: "PresetOther", tags: ["indoor"], pixelHash: dupFP.pixelHash)
+        guard ImageIntegrityEngine.embedMetadata(into: p33DupVaultFile, payload: dupMeta) else {
+            throw VerificationError.failed("Could not embed metadata in dup seed PNG")
+        }
+        let dupSHA = try ImageIntegrityEngine.computeFileSHA256(url: p33DupVaultFile)
+        let dupAsset = VaultAsset(
+            id: "p33-existing-id",
+            shortId: "p33e",
+            filename: "omni_duplicate.png",
+            filePath: p33DupVaultFile.path,
+            originalFilename: "omni_duplicate.png",
+            originalSha256: dupSHA,
+            currentSha256: dupSHA,
+            pixelHash: dupFP.pixelHash,
+            dhash: dupFP.dhash,
+            width: dupFP.width,
+            height: dupFP.height,
+            fileSize: dupFP.fileSize,
+            fileExtension: "png",
+            characterId: p33ExistingChar.id,
+            projectId: p33Project.id,
+            tags: ["indoor"]
+        )
+        try repo.insertAsset(dupAsset)
+
+        // Copy duplicate seed into drop folder
+        let p33DropDupURL = p33DropDir.appendingPathComponent("omni_duplicate.png")
+        try FileManager.default.copyItem(at: p33DupVaultFile, to: p33DropDupURL)
+
+        // 2) Create curated OmniVaultX PNG referencing missing character "AutoCreatedHero" + exact 1:1 tags
+        let p33CuratedURL = p33DropDir.appendingPathComponent("omni_curated.png")
+        try writePlainPNG(at: p33CuratedURL, width: 88, height: 64)
+        let curatedFP = ImageIntegrityEngine.computePixelFingerprint(url: p33CuratedURL)
+        let curatedMeta = EmbeddedOmniVaultMetadata(
+            id: "prev-id-1",
+            character: "AutoCreatedHero",
+            tags: ["outdoor", "action"],
+            pixelHash: curatedFP.pixelHash
+        )
+        guard ImageIntegrityEngine.embedMetadata(into: p33CuratedURL, payload: curatedMeta) else {
+            throw VerificationError.failed("Could not embed metadata in curated PNG")
+        }
+
+        // 3) Create fresh plain PNG (no OmniVaultX metadata) -> must remain in Triage with preset applied
+        let p33FreshURL = p33DropDir.appendingPathComponent("fresh_raw.png")
+        try writePlainPNG(at: p33FreshURL, width: 72, height: 96)
+
+        let p33VaultAssets = try repo.fetchAssets(projectId: p33Project.id)
+        let p33Chars = try repo.fetchCharacters(projectId: p33Project.id)
+        let p33Tags = try repo.fetchTags()
+        let p33CatMap = Dictionary(p33Tags.map { ($0.name.lowercased(), $0.category) }, uniquingKeysWith: { first, _ in first })
+
+        let p33Analysis = await BatchImportEngine.analyzeTriageBatch(
+            urls: [p33CuratedURL, p33DropDupURL, p33FreshURL],
+            vaultIndex: VaultAssetHashIndex(assets: p33VaultAssets),
+            presetCharacterId: p33ExistingChar.id,
+            presetTags: ["should_not_apply"],
+            availableTags: p33Tags,
+            characters: p33Chars,
+            tagCategoryMap: p33CatMap,
+            autoRouteOmniVaultToVault: true
+        )
+        let p33Commit = BatchImportEngine.commitAutoRoutedOmniVaultItems(
+            items: p33Analysis.items,
+            repository: repo,
+            projectId: p33Project.id,
+            vaultRoot: p33VaultDir,
+            existingCharacters: p33Chars,
+            moveSource: false
+        )
+
+        guard p33Commit.importedAssets.count == 1,
+              p33Commit.importedAssets[0].filename == "omni_curated.png",
+              p33Commit.createdCharacters.count == 1,
+              p33Commit.createdCharacters[0].name == "AutoCreatedHero",
+              p33Commit.importedAssets[0].characterId == p33Commit.createdCharacters[0].id,
+              Set(p33Commit.importedAssets[0].tags) == Set(["outdoor", "action"]),
+              p33Commit.skippedOmniDuplicates == 1,
+              p33Commit.remainingTriageItems.count == 1,
+              p33Commit.remainingTriageItems[0].filename == "fresh_raw.png",
+              p33Commit.remainingTriageItems[0].decision == .undecided,
+              p33Commit.remainingTriageItems[0].assignedCharacterId == p33ExistingChar.id else {
+            throw VerificationError.failed("Auto-route OmniVaultX import verification assertions failed")
+        }
+
+        try repo.deleteProject(id: p33Project.id)
+        print("[PASS] 33. Strict OmniVaultX Metadata Auto-Routing: Auto-Vault 1:1 Tags/Char Creation, Dup Skip & Triage Separation")
+
+        // 34. Story Board CRUD, Move Beat, Reorder Chapters & Scratchpad Promote
+        let sbProj = try repo.createProject(name: "Story Board Builder Test", volume: "Vol. 01")
+        let scratchCols = try repo.db.query(sql: "PRAGMA table_info(story_scratchpad_ideas);") { stmt in
+            SQLiteDatabase.columnString(stmt, index: 1)
+        }
+        guard scratchCols.contains("project_id"),
+              scratchCols.contains("estimated_pages") else {
+            throw VerificationError.failed("story_scratchpad_ideas table schema missing expected columns")
+        }
+
+        let sbChA = try repo.createChapter(
+            projectId: sbProj.id,
+            title: "Chapter Alpha",
+            colorHex: "#A52338",
+            purpose: "Initial setup",
+            targetPages: 8,
+            includeStarterBeat: false
+        )
+        let sbChB = try repo.createChapter(
+            projectId: sbProj.id,
+            title: "Chapter Beta",
+            colorHex: "#2563EB",
+            purpose: "Rising stakes",
+            targetPages: 12,
+            includeStarterBeat: false
+        )
+        guard (try repo.fetchBeats(projectId: sbProj.id)).isEmpty else {
+            throw VerificationError.failed("createChapter(includeStarterBeat: false) should not create a starter beat")
+        }
+
+        var updatedChA = sbChA
+        updatedChA.title = "Chapter Alpha Revised"
+        updatedChA.colorHex = "#059669"
+        updatedChA.purpose = "Establish protagonist and inciting spark"
+        updatedChA.targetPages = 14
+        updatedChA.dialogueIdeas = "Lead: 'We leave at dusk.'"
+        try repo.updateChapter(updatedChA)
+
+        try repo.reorderChapters(projectId: sbProj.id, orderedIds: [sbChB.id, sbChA.id])
+        let reorderedChapters = try repo.fetchChapters(projectId: sbProj.id)
+        guard reorderedChapters.map(\.id) == [sbChB.id, sbChA.id],
+              reorderedChapters[1].title == "Chapter Alpha Revised",
+              reorderedChapters[1].colorHex == "#059669",
+              reorderedChapters[1].purpose == "Establish protagonist and inciting spark",
+              reorderedChapters[1].targetPages == 14,
+              reorderedChapters[1].dialogueIdeas == "Lead: 'We leave at dusk.'" else {
+            throw VerificationError.failed("updateChapter / reorderChapters persistence check failed")
+        }
+
+        var idea1 = try repo.createScratchpadIdea(
+            projectId: sbProj.id,
+            title: "Rooftop Confrontation",
+            notes: "Windy rain, silhouette reveal",
+            estimatedPages: 3
+        )
+        idea1.notes = "Windy rain, silhouette reveal, final warning"
+        idea1.estimatedPages = 5
+        try repo.updateScratchpadIdea(idea1)
+
+        _ = try repo.createScratchpadIdea(
+            projectId: sbProj.id,
+            title: "Quiet Diner Epilogue",
+            notes: "Two cups of coffee",
+            estimatedPages: 2
+        )
+
+        let fetchedIdeasBefore = try repo.fetchScratchpadIdeas(projectId: sbProj.id)
+        guard fetchedIdeasBefore.count == 2,
+              fetchedIdeasBefore[0].notes == "Windy rain, silhouette reveal, final warning",
+              fetchedIdeasBefore[0].estimatedPages == 5 else {
+            throw VerificationError.failed("Scratchpad create/update/fetch failed")
+        }
+
+        let promotedBeat = try repo.promoteScratchpadIdeaToBeat(ideaId: idea1.id, targetChapterId: sbChA.id)
+        let secondBeatA = try repo.createBeat(chapterId: sbChA.id, title: "Aftermath Briefing", description: "Plan next step", targetPages: 4)
+        let ideasAfterPromote = try repo.fetchScratchpadIdeas(projectId: sbProj.id)
+        guard ideasAfterPromote.count == 1,
+              ideasAfterPromote[0].title == "Quiet Diner Epilogue",
+              promotedBeat.chapterId == sbChA.id,
+              promotedBeat.title == "Rooftop Confrontation",
+              promotedBeat.description == "Windy rain, silhouette reveal, final warning",
+              promotedBeat.targetPages == 5 else {
+            throw VerificationError.failed("promoteScratchpadIdeaToBeat assertions failed")
+        }
+
+        try repo.moveBeat(beatId: promotedBeat.id, toChapterId: sbChB.id)
+        let sbBeatsAfterMove = try repo.fetchBeats(projectId: sbProj.id)
+        let beatsInChA = sbBeatsAfterMove.filter { $0.chapterId == sbChA.id }
+        let beatsInChB = sbBeatsAfterMove.filter { $0.chapterId == sbChB.id }
+        guard beatsInChA.count == 1,
+              beatsInChA[0].id == secondBeatA.id,
+              beatsInChA[0].sortOrder == 0,
+              beatsInChB.count == 1,
+              beatsInChB[0].id == promotedBeat.id,
+              beatsInChB[0].sortOrder == 0 else {
+            throw VerificationError.failed("moveBeat across chapters / source sort_order compaction failed")
+        }
+
+        try repo.deleteProject(id: sbProj.id)
+        guard (try repo.fetchChapters(projectId: sbProj.id)).isEmpty,
+              (try repo.fetchBeats(projectId: sbProj.id)).isEmpty,
+              (try repo.fetchScratchpadIdeas(projectId: sbProj.id)).isEmpty else {
+            throw VerificationError.failed("Project delete cascade cleanup failed for Story Board data")
+        }
+        print("[PASS] 34. Story Board CRUD, Move Beat, Reorder Chapters & Scratchpad Promote")
+
+        // 35. Workspace 4 SceneLab: Isolated sl_* Schema, Input Analyzer, 14-Mode Pipeline, Rejection Suppression, Logic Checker & Export/Import
+        let slTables = try repo.db.query(
+            sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sl_%';"
+        ) { stmt in
+            SQLiteDatabase.columnString(stmt, index: 0)
+        }
+        let slTableSet = Set(slTables)
+        guard slTableSet.contains("sl_projects"),
+              slTableSet.contains("sl_elements"),
+              slTableSet.contains("sl_relationships"),
+              slTableSet.contains("sl_dismissed_issues") else {
+            throw VerificationError.failed("Missing one or more SceneLab sl_* SQLite tables: \(slTables)")
+        }
+
+        let slRawInput = "Futuristic factory. Anthro swine characters. Large industrial breeding machine. Tubes connected to different machinery. Cable motifs resembling tentacles. Feeding room. Egg production room. The protagonist gets pulled deeper into the factory."
+        let slProj = try repo.createSceneLabProject(
+            title: "Factory Verification Study",
+            description: "Spec Section 30 verification",
+            genre: "Speculative",
+            initialIdeas: slRawInput,
+            projectRules: "Keep room connections plausible"
+        )
+        let slAnalysis = SLInputAnalyzer.analyze(rawText: slProj.initialIdeas, projectId: slProj.id, existingElements: [])
+        for el in slAnalysis.extractedElements {
+            try repo.createSceneLabElement(el)
+        }
+        for rel in slAnalysis.inferredRelationships {
+            try repo.createSceneLabRelationship(rel)
+        }
+
+        let slFetchedProj = (try repo.fetchSceneLabProjects(includeArchived: true)).first(where: { $0.id == slProj.id })
+        let slExtracted = try repo.fetchSceneLabElements(projectId: slProj.id)
+        let slRels = try repo.fetchSceneLabRelationships(projectId: slProj.id)
+        guard slFetchedProj?.initialIdeas == slRawInput,
+              slExtracted.count >= 5,
+              slExtracted.contains(where: { $0.type == .setting }),
+              slExtracted.contains(where: { $0.type == .mechanism }),
+              slExtracted.contains(where: { $0.type == .location || $0.type == .motif }),
+              !slRels.isEmpty else {
+            throw VerificationError.failed("SceneLab input preservation or analyzer extraction assertions failed")
+        }
+
+        let slMech = slExtracted.first(where: { $0.type == .mechanism })
+        let slControls = SLGenerationControls(preset: .balanced, creativity: 0.55, coherence: 0.70, novelty: 0.50, relevance: 0.75, suggestionCount: 5)
+        let mechGen = await SLGenerationPipeline.generate(
+            request: SLGenerationRequest(
+                project: slProj,
+                targetElement: slMech,
+                allElements: slExtracted,
+                relationships: slRels,
+                mode: .mechanismExpansion,
+                controls: slControls
+            )
+        )
+        let conflictGen = await SLGenerationPipeline.generate(
+            request: SLGenerationRequest(
+                project: slProj,
+                targetElement: slMech,
+                allElements: slExtracted,
+                relationships: slRels,
+                mode: .conflict,
+                controls: slControls
+            )
+        )
+        guard mechGen.candidates.count >= 3,
+              conflictGen.candidates.count >= 3,
+              mechGen.candidates.allSatisfy({ $0.totalScore > 0 }) else {
+            throw VerificationError.failed("SceneLab generation pipeline failed to return ranked candidates")
+        }
+
+        // Reject first candidate and ensure it is suppressed on re-generation
+        let rejectedCandidate = mechGen.candidates[0]
+        try repo.createSceneLabElement(
+            SLStoryElement(
+                projectId: slProj.id,
+                name: rejectedCandidate.title,
+                type: rejectedCandidate.suggestedType,
+                description: rejectedCandidate.detail,
+                parentId: slMech?.id,
+                source: .generated,
+                status: .rejected,
+                generationMode: rejectedCandidate.mode.rawValue
+            )
+        )
+        let afterRejectElements = try repo.fetchSceneLabElements(projectId: slProj.id)
+        let regenAfterReject = await SLGenerationPipeline.generate(
+            request: SLGenerationRequest(
+                project: slProj,
+                targetElement: slMech,
+                allElements: afterRejectElements,
+                relationships: slRels,
+                mode: .mechanismExpansion,
+                controls: slControls
+            )
+        )
+        guard !regenAfterReject.candidates.contains(where: { $0.title == rejectedCandidate.title }) else {
+            throw VerificationError.failed("Rejected SceneLab candidate reappeared during regeneration")
+        }
+
+        // Outline + Logic Checker
+        let slIssues = SLLogicChecker.inspect(project: slProj, elements: afterRejectElements, relationships: slRels)
+        guard !slIssues.isEmpty else {
+            throw VerificationError.failed("SLLogicChecker should emit actionable non-empty observations")
+        }
+
+        // Export & Bundle Import + Duplicate + Cascade Delete
+        let slMd = SLExportEngine.renderMarkdown(project: slProj, elements: afterRejectElements, relationships: slRels)
+        let slTxt = SLExportEngine.renderPlainText(project: slProj, elements: afterRejectElements, relationships: slRels)
+        let slJson = try SLExportEngine.encodeJSON(project: slProj, elements: afterRejectElements, relationships: slRels)
+        let slDecoded = try SLExportEngine.decodeJSON(slJson)
+        guard slMd.contains("# Project: Factory Verification Study"),
+              slTxt.contains("Factory Verification Study"),
+              slDecoded.project.id == slProj.id,
+              slDecoded.elements.count == afterRejectElements.count else {
+            throw VerificationError.failed("SceneLab export/decode round-trip check failed")
+        }
+
+        let slImported = try repo.importSceneLabBundle(slDecoded)
+        let slDuplicated = try repo.duplicateSceneLabProject(id: slProj.id)
+        guard (try repo.fetchSceneLabElements(projectId: slImported.id)).count == afterRejectElements.count,
+              (try repo.fetchSceneLabElements(projectId: slDuplicated.id)).count == afterRejectElements.count else {
+            throw VerificationError.failed("SceneLab bundle import or duplication count mismatch")
+        }
+
+        try repo.deleteSceneLabProject(id: slProj.id)
+        try repo.deleteSceneLabProject(id: slImported.id)
+        try repo.deleteSceneLabProject(id: slDuplicated.id)
+        guard (try repo.fetchSceneLabElements(projectId: slProj.id)).isEmpty,
+              (try repo.fetchSceneLabRelationships(projectId: slProj.id)).isEmpty else {
+            throw VerificationError.failed("SceneLab project deletion cascade cleanup failed")
+        }
+        print("[PASS] 35. Workspace 4 SceneLab: Isolated sl_* Schema, Input Analyzer, 14-Mode Pipeline, Rejection Suppression, Logic Checker & Export/Import")
+
+        // 36. Workspace 4 SceneLab Engines: Premise Roulette, Locks/Rerolls, Element Pools, 24 Modes, Scene Skeleton & 8-Step Sequence Chain
+        let extraSlTables = try repo.db.query(
+            sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sl_pool_items', 'sl_premise_records', 'sl_generation_records');"
+        ) { stmt in
+            SQLiteDatabase.columnString(stmt, index: 0)
+        }
+        guard Set(extraSlTables).count == 3 else {
+            throw VerificationError.failed("Missing SceneLab v2 SQLite tables: \(extraSlTables)")
+        }
+
+        let factoryLocCount = SLBuiltInPools.all.filter { $0.category == .factoryLocation }.count
+        guard factoryLocCount == 37 else {
+            throw VerificationError.failed("Expected 37 Factory Locations in SLBuiltInPools, got \(factoryLocCount)")
+        }
+
+        // Custom pool item persistence + exclusion + mergedCatalog
+        let customPoolItem = SLPoolItem(
+            id: "custom::test_pool_item",
+            category: .custom,
+            text: "Sub-level coolant siphon",
+            tags: ["factory", "custom"],
+            weight: 2.0,
+            isBuiltIn: false
+        )
+        try repo.upsertSceneLabPoolItem(customPoolItem)
+        let mergedPools = SLBuiltInPools.mergedCatalog(customAndOverrides: try repo.fetchSceneLabPoolOverrides())
+        guard mergedPools.contains(where: { $0.id == customPoolItem.id }) else {
+            throw VerificationError.failed("Custom SLPoolItem merge failed")
+        }
+
+        // Premise Roulette zero-input deterministic generation + lock + single-slot reroll + refinement
+        let rouletteSeed: UInt64 = 42_4242
+        let rollA = SLPremiseRouletteEngine.generate(
+            inputText: "",
+            mode: .randomEverything,
+            outputType: .shortParagraph,
+            controls: SLPremiseControls(resultsCount: 3),
+            pools: mergedPools,
+            baseSeed: rouletteSeed
+        )
+        let rollB = SLPremiseRouletteEngine.generate(
+            inputText: "",
+            mode: .randomEverything,
+            outputType: .shortParagraph,
+            controls: SLPremiseControls(resultsCount: 3),
+            pools: mergedPools,
+            baseSeed: rouletteSeed
+        )
+        guard rollA.count == 3,
+              rollA[0].premiseText == rollB[0].premiseText,
+              !rollA[0].characterSlot.isEmpty,
+              !rollA[0].conflictSlot.isEmpty else {
+            throw VerificationError.failed("Premise Roulette zero-input determinism check failed")
+        }
+
+        var lockedPremise = rollA[0]
+        lockedPremise.lockedSlots = [.character]
+        let rerolledPremise = SLPremiseRouletteEngine.reroll(
+            record: lockedPremise,
+            onlySlot: .conflict,
+            controls: .normal,
+            pools: mergedPools,
+            seed: 987_654
+        )
+        guard rerolledPremise.characterSlot == lockedPremise.characterSlot,
+              rerolledPremise.conflictSlot != lockedPremise.conflictSlot else {
+            throw VerificationError.failed("Premise Roulette lock preservation / single-slot reroll check failed")
+        }
+
+        let refinedTwist = SLPremiseRouletteEngine.refine(
+            record: rerolledPremise,
+            refinement: .addTwist,
+            controls: .normal,
+            pools: mergedPools,
+            seed: 111_222
+        )
+        let refinedSimple = SLPremiseRouletteEngine.refine(
+            record: refinedTwist,
+            refinement: .simplify,
+            controls: .normal,
+            pools: mergedPools,
+            seed: 333_444
+        )
+        guard refinedTwist.twistSlot != rerolledPremise.twistSlot,
+              refinedSimple.outputType == .oneLine else {
+            throw VerificationError.failed("Premise Roulette refinement transformation check failed")
+        }
+
+        try repo.upsertSceneLabPremiseRecord(refinedTwist)
+        guard (try repo.fetchSceneLabPremiseRecords()).contains(where: { $0.id == refinedTwist.id }) else {
+            throw VerificationError.failed("Premise record SQLite persistence check failed")
+        }
+
+        // Verify all 24 Structure Builder modes, Scene Skeletons (3/5/7/9), 8-Step Sequence Chain & Continuity Snapshot
+        let p36 = try repo.createSceneLabProject(
+            title: "Structure v2 Check",
+            initialIdeas: "Breeding facility with autonomous cables.",
+            projectRules: "Keep airlocks sealed"
+        )
+        let p36Char = SLStoryElement(projectId: p36.id, name: "Supervisor", type: .character, status: .accepted)
+        let p36Loc = SLStoryElement(projectId: p36.id, name: "Cable Room", type: .location, status: .accepted, isInOutline: true, outlineOrder: 0)
+        try repo.createSceneLabElement(p36Char)
+        try repo.createSceneLabElement(p36Loc)
+        try repo.createSceneLabRelationship(SLRelationship(projectId: p36.id, sourceElementId: p36Char.id, targetElementId: p36Loc.id, type: .locatedIn))
+
+        for mode in SLGenerationMode.allCases {
+            let res = await SLGenerationPipeline.generate(
+                request: SLGenerationRequest(
+                    project: p36,
+                    targetElement: p36Loc,
+                    allElements: [p36Char, p36Loc],
+                    relationships: [],
+                    mode: mode,
+                    controls: .balanced,
+                    pools: mergedPools
+                )
+            )
+            guard !res.candidates.isEmpty else {
+                throw VerificationError.failed("Mode \(mode.rawValue) produced zero candidates")
+            }
+        }
+
+        for preset in SLSceneBeatPreset.allCases {
+            let skeleton = SLSceneSkeletonEngine.expand(
+                anchor: p36Loc,
+                customInput: "",
+                preset: preset,
+                project: p36,
+                elements: [p36Char, p36Loc],
+                pools: mergedPools
+            )
+            guard skeleton.count == preset.rawValue else {
+                throw VerificationError.failed("Scene Skeleton count mismatch for preset \(preset.rawValue)")
+            }
+        }
+
+        let seqChain = SLSequenceChainEngine.buildChain(
+            anchor: p36Loc,
+            customInput: "",
+            project: p36,
+            elements: [p36Char, p36Loc],
+            pools: mergedPools
+        )
+        let continuity = SLLogicChecker.buildContinuitySnapshot(
+            elements: [p36Char, p36Loc],
+            relationships: try repo.fetchSceneLabRelationships(projectId: p36.id)
+        )
+        guard seqChain.count == 8,
+              continuity.characterStates.first?.locationName == "Cable Room" else {
+            throw VerificationError.failed("8-step Sequence Chain or Continuity Snapshot assertion failed")
+        }
+
+        try repo.upsertSceneLabGenerationRecord(SLGenerationRecord(projectId: p36.id, engineSource: "StructureBuilder", modeName: "Reversal", inputSummary: "Cable Room", outputTitle: "Hidden override", outputDetail: "Manual reset routed beneath floor panels."))
+        try repo.deleteSceneLabPoolItem(id: customPoolItem.id)
+        try repo.deleteSceneLabPremiseRecord(id: refinedTwist.id)
+        try repo.deleteSceneLabProject(id: p36.id)
+        print("[PASS] 36. Workspace 4 SceneLab Engines: Premise Roulette, Locks/Rerolls, Element Pools, 24 Modes, Scene Skeleton & 8-Step Sequence Chain")
+
+        print("=== All 36 OmniVaultX Core Verification Checks Passed ===")
     }
 
     // MARK: - Test Image Generators

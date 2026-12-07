@@ -273,6 +273,9 @@ public struct PublishPlannerEngine: Sendable {
             if summary.isPdfReady && !summary.isChapterPdfOutdated {
                 lettered = chEffectivePages
                 source = .chapterPDF
+            } else if summary.speechBubblesDoneCount > 0 {
+                lettered = min(chEffectivePages, summary.speechBubblesDoneCount)
+                source = .perPage
             } else if summary.chapter.isLetteringComplete {
                 lettered = chEffectivePages
                 source = .manualComplete

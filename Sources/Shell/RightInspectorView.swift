@@ -4,6 +4,7 @@ import AppKit
 public struct RightInspectorView: View {
     @ObservedObject var navState: NavigationState
     @ObservedObject var vaultStore: VaultStore
+    public let w3Store: Workspace3Store?
 
     // Character editing state
     @State private var editCharName: String = ""
@@ -30,9 +31,10 @@ public struct RightInspectorView: View {
     @State private var notesSavedIndicator: Bool = false
     @State private var isSyncingNotesField: Bool = false
 
-    public init(navState: NavigationState, vaultStore: VaultStore) {
+    public init(navState: NavigationState, vaultStore: VaultStore, w3Store: Workspace3Store? = nil) {
         self.navState = navState
         self.vaultStore = vaultStore
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -746,7 +748,7 @@ public struct RightInspectorView: View {
                                 actionChip(asset.isFinished ? "Finished ✓" : "Mark Finished ✓") {
                                     vaultStore.toggleAssetFinished(asset)
                                 }
-                                actionChip("Open in Finish →") {
+                                actionChip("Open in Pages →") {
                                     vaultStore.selectedFinishPlacementId = placement.id
                                     navState.openSubTab("finish.workbench", in: .finish)
                                 }
@@ -874,7 +876,25 @@ public struct RightInspectorView: View {
                 }
             }
 
+            if navState.isWorkspace3Enhanced, let w3Store {
+                W3BeatPromptInspectorSection(
+                    vaultStore: vaultStore,
+                    w3Store: w3Store,
+                    w2Store: w3Store.w2Store,
+                    beat: beat
+                )
+            }
+
             if let chapter = vaultStore.selectedChapter {
+                if navState.isStudioWorkspace, let w3Store {
+                    W3ChapterGuardrailInspectorSection(
+                        w3Store: w3Store,
+                        w2Store: w3Store.w2Store,
+                        chapter: chapter,
+                        placedCount: vaultStore.placementCount(forChapterId: chapter.id)
+                    )
+                }
+
                 inspectorSection(title: "CHAPTER CONTEXT", icon: .tree) {
                     VStack(alignment: .leading, spacing: 8) {
                         if !chapter.purpose.isEmpty {

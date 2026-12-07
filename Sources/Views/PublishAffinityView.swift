@@ -5,10 +5,12 @@ import UniformTypeIdentifiers
 public struct PublishAffinityView: View {
     @ObservedObject var vaultStore: VaultStore
     @ObservedObject var navState: NavigationState
+    public let w3Store: Workspace3Store?
 
-    public init(vaultStore: VaultStore, navState: NavigationState) {
+    public init(vaultStore: VaultStore, navState: NavigationState, w3Store: Workspace3Store? = nil) {
         self.vaultStore = vaultStore
         self.navState = navState
+        self.w3Store = w3Store
     }
 
     public var body: some View {
@@ -23,7 +25,7 @@ public struct PublishAffinityView: View {
             case "publish.manifest":
                 manifestTab(report: report)
             default:
-                PublishOverviewView(vaultStore: vaultStore, navState: navState)
+                PublishOverviewView(vaultStore: vaultStore, navState: navState, w3Store: w3Store)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -736,6 +736,7 @@ public struct DailyWorkloadReport: Equatable, Sendable {
 
 public enum ChapterLetteringSource: String, Sendable {
     case chapterPDF = "chapter_pdf"
+    case perPage = "per_page"
     case manualComplete = "manual_complete"
     case manualCount = "manual_count"
     case none = "none"

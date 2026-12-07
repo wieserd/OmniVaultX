@@ -81,7 +81,7 @@ public struct WorkspaceCanvasView: View {
     @ViewBuilder
     private func wireframePreview(for hint: LayoutHint) -> some View {
         switch hint {
-        case .storyOverview, .storyTemplates, .storyChapters:
+        case .storyOverview, .storyTemplates, .storyChapters, .storyBoard:
             VStack(alignment: .leading, spacing: 8) {
                 wireframeBlock(height: 24, radius: 8)
                 wireframeBlock(height: 22, radius: 7)

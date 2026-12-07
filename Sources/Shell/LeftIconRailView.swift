@@ -16,31 +16,95 @@ public struct LeftIconRailView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 14) {
-            brandStandbyButton
+        Group {
+            if navState.isBlankWorkspace {
+                VStack(spacing: 14) {
+                    Spacer(minLength: 12)
+                    blankWorkspaceSettingsButton
+                }
+            } else {
+                VStack(spacing: 14) {
+                    brandStandbyButton
 
-            RoundedRectangle(cornerRadius: 1)
-                .fill(OmniTheme.borderSubtle)
-                .frame(width: 28, height: 1)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(OmniTheme.borderSubtle)
+                        .frame(width: 28, height: 1)
 
-            VStack(spacing: 8) {
-                ForEach(StudioMode.primaryModes) { mode in
-                    railModeButton(for: mode)
+                    VStack(spacing: 8) {
+                        ForEach(StudioMode.primaryModes) { mode in
+                            railModeButton(for: mode)
+                        }
+                    }
+
+                    Spacer(minLength: 12)
+
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(OmniTheme.borderSubtle)
+                        .frame(width: 28, height: 1)
+
+                    railModeButton(for: .settings)
                 }
             }
-
-            Spacer(minLength: 12)
-
-            RoundedRectangle(cornerRadius: 1)
-                .fill(OmniTheme.borderSubtle)
-                .frame(width: 28, height: 1)
-
-            railModeButton(for: .settings)
         }
         .padding(.vertical, 14)
         .frame(width: 68)
         .frame(maxHeight: .infinity)
         .obsidianGlassPanel(cornerRadius: 16, fillOpacity: 0.64)
+    }
+
+    private var blankWorkspaceSettingsButton: some View {
+        let isActive = navState.isWorkspaceSettingsOpen
+        let isHovered = hoveredMode == .settings
+
+        return Button {
+            withAnimation(.smooth(duration: 0.22)) {
+                navState.toggleBlankWorkspaceSettings()
+            }
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        isActive
+                            ? OmniTheme.burgundy.opacity(0.65)
+                            : (isHovered ? OmniTheme.bgGlassHover.opacity(0.60) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(
+                                isActive
+                                    ? OmniTheme.highlight.opacity(0.55)
+                                    : (isHovered ? OmniTheme.borderSubtle : Color.clear),
+                                lineWidth: 1.0
+                            )
+                    )
+
+                OmniIcon(
+                    .settings,
+                    size: 18,
+                    color: isActive ? OmniTheme.highlight : (isHovered ? OmniTheme.textPrimary : OmniTheme.textSecondary),
+                    hasGlow: isActive
+                )
+            }
+            .frame(width: 44, height: 44)
+            .overlay(alignment: .leading) {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(OmniTheme.highlight)
+                        .frame(width: 3, height: 20)
+                        .offset(x: -7)
+                        .cyberGlow(color: OmniTheme.highlight, radius: 6, opacity: 0.8)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.smooth(duration: 0.15)) {
+                hoveredMode = hovering ? .settings : (hoveredMode == .settings ? nil : hoveredMode)
+            }
+        }
+        .pointingHandCursor()
+        .help("Settings (⌘,)")
     }
 
     private var brandStandbyButton: some View {

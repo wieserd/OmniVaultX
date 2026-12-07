@@ -7,6 +7,8 @@ extension RightInspectorView {
 
     @ViewBuilder
     var finishInspector: some View {
+        let speechBubbleBlue = Color(red: 0.30, green: 0.68, blue: 1.0)
+
         if let page = vaultStore.selectedFinishPage {
             let asset = page.asset
 
@@ -32,37 +34,78 @@ extension RightInspectorView {
                                 .lineLimit(1)
                         }
                     }
-
-                    Button {
-                        vaultStore.toggleAssetFinished(asset)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: asset.isFinished ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 13, weight: .bold))
-                            Text(asset.isFinished ? "Finished ✓ (Click to Reopen)" : "Mark Page as Finished ✓")
-                                .font(.system(size: 11.5, weight: .bold))
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(
-                                    asset.isFinished
-                                        ? AnyShapeStyle(OmniTheme.statusSuccess.opacity(0.8))
-                                        : AnyShapeStyle(OmniTheme.redGradient)
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
                 }
             }
 
-            inspectorSection(title: "REWORK STATUS FLAG", icon: .checklist) {
-                workflowStageStrip(currentStage: asset.workflowStage) { stage in
-                    let next: WorkflowStage? = (asset.workflowStage == stage) ? nil : stage
-                    vaultStore.setWorkflowStage(next, forAssetIds: [asset.id])
+            inspectorSection(title: "PAGE STATUS", icon: .checklist) {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("ART")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+
+                        HStack(spacing: 3) {
+                            pageStatusButton(
+                                title: "Open",
+                                isActive: asset.workflowStage == nil,
+                                tint: OmniTheme.textPrimary,
+                                neutralActiveFill: true
+                            ) {
+                                vaultStore.setWorkflowStage(nil, forAssetIds: [asset.id])
+                            }
+                            pageStatusButton(
+                                title: "Rework",
+                                isActive: asset.workflowStage == .rework,
+                                tint: OmniTheme.statusWarning
+                            ) {
+                                vaultStore.setWorkflowStage(.rework, forAssetIds: [asset.id])
+                            }
+                            pageStatusButton(
+                                title: "Upscaling",
+                                isActive: asset.workflowStage == .upscaling,
+                                tint: OmniTheme.highlight
+                            ) {
+                                vaultStore.setWorkflowStage(.upscaling, forAssetIds: [asset.id])
+                            }
+                            pageStatusButton(
+                                title: "Ready ✓",
+                                isActive: asset.workflowStage == .ready,
+                                tint: OmniTheme.statusSuccess
+                            ) {
+                                vaultStore.setWorkflowStage(.ready, forAssetIds: [asset.id])
+                            }
+                        }
+                        .padding(3)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OmniTheme.bgDeep.opacity(0.8)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SPEECH BUBBLES")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+
+                        HStack(spacing: 3) {
+                            pageStatusButton(
+                                title: "Open",
+                                isActive: !page.placement.isSpeechBubbleDone,
+                                tint: OmniTheme.textPrimary,
+                                neutralActiveFill: true
+                            ) {
+                                vaultStore.setPlacementSpeechBubbleDone(page.placement, done: false)
+                            }
+                            pageStatusButton(
+                                title: "Done ✓",
+                                isActive: page.placement.isSpeechBubbleDone,
+                                tint: speechBubbleBlue
+                            ) {
+                                vaultStore.setPlacementSpeechBubbleDone(page.placement, done: true)
+                            }
+                        }
+                        .padding(3)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OmniTheme.bgDeep.opacity(0.8)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(OmniTheme.borderSubtle, lineWidth: 0.8))
+                    }
                 }
             }
 
@@ -70,7 +113,7 @@ extension RightInspectorView {
                 placementNotesEditorContent(for: page.placement)
             }
 
-            inspectorSection(title: "ACTIONS", icon: .folder) {
+            inspectorSection(title: "UTILITIES", icon: .folder) {
                 VStack(spacing: 6) {
                     HStack(spacing: 6) {
                         actionChip(vaultStore.externalEditorButtonTitle) {
@@ -112,7 +155,7 @@ extension RightInspectorView {
                 }
             }
         } else {
-            emptyInspectorState("Select any placed Story page in Finish to rework it in Affinity or mark it Finished ✓.")
+            emptyInspectorState("Select any placed page in the Status Ledger to inspect metadata, update Art or Speech Bubble status, and edit page notes.")
         }
     }
 
@@ -294,5 +337,46 @@ extension RightInspectorView {
                 }
             }
         }
+    }
+
+    private func pageStatusButton(
+        title: String,
+        isActive: Bool,
+        tint: Color,
+        neutralActiveFill: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: isActive ? .bold : .medium))
+                .foregroundColor(
+                    isActive
+                        ? (neutralActiveFill ? OmniTheme.textPrimary : .white)
+                        : OmniTheme.textSecondary
+                )
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            isActive
+                                ? (neutralActiveFill ? OmniTheme.bgCard : tint.opacity(0.82))
+                                : Color.clear
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            isActive
+                                ? (neutralActiveFill ? OmniTheme.borderSubtle : tint.opacity(0.6))
+                                : Color.clear,
+                            lineWidth: 0.8
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
     }
 }
